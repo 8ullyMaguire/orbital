@@ -3,6 +3,10 @@
 > **Source-mix gate (2026-11-23):** the directory is a member list, not a discovery engine, until at least ten
 > independent external sources are measured and published. Definition and live probe: `docs/SOURCE-MIX.md`.
 
+> **Personalisation gate (2026-11-23):** per-visitor vectors, the tuner and the personalised ring stay off until
+> `engaged_visitors_30d` (100 distinct visitors with ≥3 preference-bearing interactions) is published and met.
+> Definition and current counters: `docs/PERSONALISATION-GATE.md`.
+
 State at the time of writing (rewritten 2026-11-16, D58): **schema v9**, **48,153 members of which
 48,151 are unclaimed shells**, **44,581 entities**, categories filled from verticals, **4 import
 receipts**, **267,030 links**,
