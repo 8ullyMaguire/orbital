@@ -22,6 +22,7 @@ That single sentence decides the shape of the thing:
 - **Public pages are server-rendered.** Askama templates, no client rendering,
   real HTML with real `<title>`s, JSON-LD, a sitemap and per-vertical feeds.
   A directory that search engines cannot read is not a directory.
+  This is the one rendering surface; the Svelte tree is frozen source material — see `docs/RENDERING-SURFACE.md`.
 - **Ranking counts distinct visitors, not clicks.** A click loop is ten lines of
   `curl`; a session farm is not. Clicks are still stored and shown next to the
   visitor count.

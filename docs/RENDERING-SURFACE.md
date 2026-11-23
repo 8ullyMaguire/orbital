@@ -37,4 +37,4 @@ one that works is cheaper than proving the unused one can replace it.
 
 No route, deploy script or built file was changed by this document. No live browser walk was completed: a probe of
 `/` timed out during this measurement, so the decision rests on the repository's stated rendering model and the
-/absence of a mounted Svelte entry page, not on a visual audit.
+ / absence of a mounted Svelte entry page, not on a visual audit.
