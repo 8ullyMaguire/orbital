@@ -1,3 +1,6 @@
+<!-- uniform-docs: refusals and decision register; current state -> docs/STATUS.md -->
+> Refusals and the decision register: the original repo record is retained below unchanged. 0 ADR records under `docs/adr/` were counted 2026-11-26. Current state is `docs/STATUS.md`; do not add a second status list here.
+
 # Decisions
 
 Short records of the choices that are expensive to reverse. Each one names the alternative that

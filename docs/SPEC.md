@@ -1,3 +1,6 @@
+<!-- uniform-docs: current state -> docs/STATUS.md; repo-specific detail below is retained unchanged -->
+> Current state is the single pointer in `docs/STATUS.md`. The list below is retained as repo-specific detail, not as a second status authority.
+
 # Orbital — SPEC
 
 > **Ranking and discovery are superseded by [`SPEC-V3.md`](SPEC-V3.md)** — preference profiles,
