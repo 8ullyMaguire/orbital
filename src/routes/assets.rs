@@ -13,6 +13,12 @@ use crate::AppState;
 
 #[derive(RustEmbed)]
 #[folder = "static/"]
+// `static/og/` is generated social cards: 96,835 files and 3.2 GB, served from disk by the `/og/`
+// route (ORBITAL_OG_DIR, default `static/og`). Embedding them made every compile read 3.2 GB
+// through the mergerfs network mount, which is why a release build took 30-50 minutes and why the
+// binary was mostly images it never served. They are gitignored and generated, so they are not
+// build inputs.
+#[exclude = "og/*"]
 struct Assets;
 
 #[derive(RustEmbed)]

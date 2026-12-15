@@ -1,0 +1,30 @@
+id,area,feature,status,source,updated
+OB-CAPA-01,capability,"identity = ""local""",declared,estate.toml:[site.capabilities],2026-11-26
+OB-CAPA-02,capability,"inbox = ""off""",declared,estate.toml:[site.capabilities],2026-11-26
+OB-CAPA-03,capability,"search = ""local""",declared,estate.toml:[site.capabilities],2026-11-26
+OB-CAPA-04,capability,"taste = ""off""",declared,estate.toml:[site.capabilities],2026-11-26
+OB-CAPA-05,capability,"recs = ""local""",declared,estate.toml:[site.capabilities],2026-11-26
+OB-CAPA-06,capability,"loops = ""off""",declared,estate.toml:[site.capabilities],2026-11-26
+OB-CAPA-07,capability,"media = ""off""",declared,estate.toml:[site.capabilities],2026-11-26
+OB-CAPA-08,capability,"comments = ""off""",declared,estate.toml:[site.capabilities],2026-11-26
+OB-CAPA-09,capability,"preservation = ""local""",declared,estate.toml:[site.capabilities],2026-11-26
+OB-CAPA-10,capability,federation = [],off,estate.toml:[site.capabilities],2026-11-26
+OB-CAPA-11,capability,feeds = true,declared,estate.toml:[site.capabilities],2026-11-26
+OB-CAPA-12,capability,"export = ""off""",declared,estate.toml:[site.capabilities],2026-11-26
+OB-ROUT-13,route,"""/api/v1/capabilities""",declared,estate.toml:[site.routes],2026-11-26
+OB-ROUT-14,route,"""/api/v1/search""",declared,estate.toml:[site.routes],2026-11-26
+OB-ROUT-15,route,"""/feed.xml""",declared,estate.toml:[site.routes],2026-11-26
+OB-ROUT-16,route,"""/api/auth/login""",declared,estate.toml:[site.routes],2026-11-26
+OB-MODU-17,module,package:orbital,observed,Cargo.toml,2026-11-26
+OB-DATA-18,data,migrations/0001_init.sql,observed,migrations/ tree,2026-11-26
+OB-DATA-19,data,migrations/0002_link_health_and_referrers.sql,observed,migrations/ tree,2026-11-26
+OB-DATA-20,data,migrations/0003_preferences.sql,observed,migrations/ tree,2026-11-26
+OB-DATA-21,data,migrations/0004_platform.sql,observed,migrations/ tree,2026-11-26
+OB-DATA-22,data,migrations/0005_governance.sql,observed,migrations/ tree,2026-11-26
+OB-DATA-23,data,migrations/0006_gravity_dial.sql,observed,migrations/ tree,2026-11-26
+OB-DATA-24,data,migrations/0007_concentration.sql,observed,migrations/ tree,2026-11-26
+OB-DATA-25,data,migrations/0008_impressions.sql,observed,migrations/ tree,2026-11-26
+OB-DATA-26,data,migrations/0009_entities.sql,observed,migrations/ tree,2026-11-26
+OB-DATA-27,data,migrations/0010_contribution.sql,observed,migrations/ tree,2026-11-26
+OB-DATA-28,data,migrations/0011_wanted_links.sql,observed,migrations/ tree,2026-11-26
+OB-GATE-29,gate,cargo test,documented,README.md / repo gate docs,2026-11-26

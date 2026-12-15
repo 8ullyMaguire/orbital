@@ -59,7 +59,9 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
 thiserror = "2"
-rust-embed = "8"
+# `include-exclude` lets `assets.rs` keep the generated `static/og/` cards out of the embedded
+# asset set. Without the exclude, every compile read 3.2 GB through the mergerfs mount.
+rust-embed = { version = "8", features = ["include-exclude"] }
 reqwest = { version = "0.12", default-features = false, features = [
   "json",
   "rustls-tls",
