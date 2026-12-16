@@ -568,7 +568,7 @@ pub async fn profile(
         .iter()
         .find(|(_, role)| role == "primary")
         .map(|(s, _)| s.clone());
-    let _primary_nsfw = match &primary {
+    let primary_nsfw = match &primary {
         Some(slug) => store::vertical_by_slug(&st.pool, slug)
             .await?
             .map(|v| v.nsfw)
@@ -779,6 +779,16 @@ pub async fn profile(
         jsonld,
         canonical,
         meta_description,
+        // The general Atlas realm must not receive a name from an adult profile:
+        // no contextual search link on adult verticals or adult-enabled accounts.
+        atlas_href: if owner.display_name.trim().is_empty()
+            || primary_nsfw
+            || owner.nsfw_enabled
+        {
+            String::new()
+        } else {
+            crate::render::atlas_person_href(&owner.display_name)
+        },
         rings,
         similar,
         similar_reason,

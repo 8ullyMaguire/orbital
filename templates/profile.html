@@ -56,6 +56,7 @@
     </div>
 
     <div class="pactions">
+      {% if !p.nsfw && !p.atlas_href.is_empty() %}<a class="btn btn-ghost btn-sm" href="{{ p.atlas_href }}" target="_blank" rel="noopener">Search Atlas for this creator</a>{% endif %}
       <button class="btn btn-ghost btn-sm" type="button" data-copy="{{ p.canonical }}">Copy profile link</button>
       <a class="btn btn-ghost btn-sm" href="/report?u={{ p.handle }}">Report</a>
       {% if p.is_self %}<a class="btn btn-sm" href="/app/#/profile">Edit your profile</a>{% endif %}

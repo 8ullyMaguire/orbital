@@ -416,6 +416,8 @@ pub struct ProfileView {
     pub jsonld: String,
     pub canonical: String,
     pub meta_description: String,
+    /// General-realm Atlas person search; empty when the profile is an adult surface.
+    pub atlas_href: String,
     pub rings: Vec<Ring>,
     pub similar: Vec<MemberCard>,
     /// Why `similar` is empty, in one sentence, or empty when the list is there. Three different facts
@@ -501,6 +503,14 @@ pub fn urlencode(s: &str) -> String {
             }
         })
         .collect()
+}
+
+/// A general-realm Atlas search URL for a person name. Uses form encoding so
+/// non-ASCII names keep every byte; quotes are escaped by the encoder.
+pub fn atlas_person_href(name: &str) -> String {
+    let query = format!("person:\"{}\"", name.replace('"', "").trim());
+    let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+    format!("https://atlas.polarisocial.xyz/search?q={encoded}")
 }
 
 pub fn link_card(base: &str, link: &LinkRow, surface: &str, ctx: Option<&str>, pos: usize) -> LinkCard {
@@ -590,5 +600,14 @@ mod tests {
     fn urlencode_keeps_slugs_readable() {
         assert_eq!(urlencode("indie-web"), "indie-web");
         assert_eq!(urlencode("a b"), "a%20b");
+    }
+
+    #[test]
+    fn atlas_person_href_encodes_unicode_and_quotes() {
+        let href = atlas_person_href("Alice \"Al\" Café");
+        assert_eq!(
+            href,
+            "https://atlas.polarisocial.xyz/search?q=person%3A%22Alice+Al+Caf%C3%A9%22"
+        );
     }
 }
