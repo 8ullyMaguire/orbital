@@ -344,3 +344,145 @@ async fn finding_a_url_is_not_authority_to_rename_the_profile(pool: PgPool) {
     ).fetch_one(&pool).await.unwrap();
     assert_eq!(actor.as_deref(), Some("corrector"));
 }
+
+#[sqlx::test]
+async fn a_password_on_an_anonymous_add_claims_the_profile_and_signs_the_visitor_in(pool: PgPool) {
+    let app = app_with(pool.clone(), cfg()).await;
+    let (s, b, cookie) = post(
+        &app, "/api/contribute/profile",
+        json!({"url": "https://allmylinks.com/claimed-here", "display_name": "New Person",
+               "vertical": "nsfw", "password": "a-long-test-password"}),
+        "198.51.100.70", None,
+    ).await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let body: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(body["signed_in"], true, "{b}");
+    let handle = body["handle"].as_str().unwrap().to_string();
+    let (claimed, hashed): (bool, bool) = sqlx::query_as(
+        "SELECT claimed_at IS NOT NULL, password_hash IS NOT NULL FROM users WHERE handle = $1",
+    ).bind(&handle).fetch_one(&pool).await.unwrap();
+    assert!(claimed && hashed, "the shell is claimed and carries a password");
+
+    let cookie = cookie.expect("a session cookie on the response that claimed the profile");
+    let (s_me, me, _) = get(&app, "/api/me", &cookie).await;
+    assert_eq!(s_me, StatusCode::OK, "{me}");
+    assert_eq!(serde_json::from_str::<Value>(&me).unwrap()["user"]["handle"], handle.as_str());
+
+    // The password is a real login, not a one-off token.
+    let (s_login, b_login, again) = post(
+        &app, "/api/auth/login",
+        json!({"handle": handle, "password": "a-long-test-password"}), "198.51.100.70", None,
+    ).await;
+    assert_eq!(s_login, StatusCode::OK, "{b_login}");
+    assert!(again.is_some(), "login returns a session cookie");
+
+    // The contribution row names its author: the new account, not an anonymous visitor.
+    let (actor_handle, visitor): (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT actor_handle, visitor_hash FROM contribution_log
+          WHERE subject_id = $1 AND decision = 'applied' ORDER BY id DESC LIMIT 1",
+    ).bind(&handle).fetch_one(&pool).await.unwrap();
+    assert_eq!(actor_handle.as_deref(), Some(handle.as_str()));
+    assert!(visitor.is_none(), "a claimed contribution is not anonymous: {visitor:?}");
+}
+
+#[sqlx::test]
+async fn a_short_password_writes_nothing(pool: PgPool) {
+    let app = app_with(pool.clone(), cfg()).await;
+    let (s, b, _) = post(
+        &app, "/api/contribute/profile",
+        json!({"url": "https://allmylinks.com/too-short", "vertical": "nsfw", "password": "short"}),
+        "198.51.100.71", None,
+    ).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    let users: i64 = sqlx::query_scalar("SELECT count(*)::bigint FROM users")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(users, 0, "no profile is created when the password is refused");
+}
+
+#[sqlx::test]
+async fn a_password_cannot_take_over_a_profile_that_already_existed(pool: PgPool) {
+    let app = app_with(pool.clone(), cfg()).await;
+    let body = json!({"url": "https://allmylinks.com/squatted", "display_name": "Someone",
+                      "vertical": "nsfw"});
+    let (s1, _, _) = post(&app, "/api/contribute/profile", body, "198.51.100.72", None).await;
+    assert_eq!(s1, StatusCode::CREATED);
+    // A stranger who knows the URL adds it again WITH a password: a lookup, not a claim.
+    let (s2, b2, cookie) = post(
+        &app, "/api/contribute/profile",
+        json!({"url": "https://allmylinks.com/squatted", "display_name": "Someone",
+               "vertical": "nsfw", "password": "a-long-test-password"}),
+        "198.51.100.73", None,
+    ).await;
+    assert_eq!(s2, StatusCode::OK, "{b2}");
+    let res: Value = serde_json::from_str(&b2).unwrap();
+    assert_eq!(res["already_existing"], true);
+    assert!(res.get("signed_in").is_none(), "no session for an existing profile: {b2}");
+    assert!(cookie.is_none(), "a password on an existing profile must not set a cookie");
+    let hashed: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM users WHERE password_hash IS NOT NULL",
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(hashed, 0, "the existing shell was not handed over");
+}
+
+#[sqlx::test]
+async fn a_repeat_of_an_existing_profile_does_not_spend_the_guest_budget(pool: PgPool) {
+    let mut c = cfg();
+    c.contribution.enabled = true;
+    c.contribution.limiter = Arc::new(Limiter::new(
+        Limits::new(Quota::per_minute(240))
+            .class(orbital::contribution::CLASS_ANON_WRITE, Quota {
+                permits: 3, per: std::time::Duration::from_secs(300),
+            })
+            .class(orbital::contribution::CLASS_ANON_DAY, Quota {
+                permits: 1, per: std::time::Duration::from_secs(86_400),
+            }),
+    ));
+    let app = app_with(pool.clone(), c).await;
+    let first = json!({"url": "https://example.com/only-once", "vertical": "nsfw"});
+    let (s1, b1, _) = post(&app, "/api/contribute/profile", first.clone(), "198.51.100.74", None).await;
+    assert_eq!(s1, StatusCode::CREATED, "{b1}");
+    // Three lookups of the same link: all 200, none of them refused, none of them logged.
+    for _ in 0..3 {
+        let (s, b, _) = post(&app, "/api/contribute/profile", first.clone(), "198.51.100.74", None).await;
+        assert_eq!(s, StatusCode::OK, "a repeat is a lookup: {b}");
+    }
+    let refused: i64 = sqlx::query_scalar(
+        "SELECT count(*)::bigint FROM contribution_log WHERE decision = 'refused'",
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(refused, 0, "no refusal was recorded for a lookup");
+    // A different link still meets the one-per-day cap of this fixture.
+    let (s_new, b_new, _) = post(
+        &app, "/api/contribute/profile",
+        json!({"url": "https://example.com/second-link", "vertical": "nsfw"}),
+        "198.51.100.74", None,
+    ).await;
+    assert_eq!(s_new, StatusCode::TOO_MANY_REQUESTS, "the budget itself still works: {b_new}");
+}
+
+#[sqlx::test]
+async fn an_omitted_vertical_is_read_from_the_link(pool: PgPool) {
+    let app = app_with(pool.clone(), cfg()).await;
+    let (s1, b1, _) = post(
+        &app, "/api/contribute/profile",
+        json!({"url": "https://onlyfans.com/detected"}), "198.51.100.75", None,
+    ).await;
+    assert_eq!(s1, StatusCode::CREATED, "{b1}");
+    let one: Value = serde_json::from_str(&b1).unwrap();
+    assert_eq!(one["vertical"], "nsfw", "an adult link is not parked in the first SFW vertical");
+
+    let (s2, b2, _) = post(
+        &app, "/api/contribute/profile",
+        json!({"url": "https://github.com/detected"}), "198.51.100.76", None,
+    ).await;
+    assert_eq!(s2, StatusCode::CREATED, "{b2}");
+    let two: Value = serde_json::from_str(&b2).unwrap();
+    assert_eq!(two["vertical"], "dev");
+
+    for handle in [one["handle"].as_str().unwrap(), two["handle"].as_str().unwrap()] {
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT count(*)::bigint FROM user_verticals uv JOIN users u ON u.id = uv.user_id
+              WHERE u.handle = $1 AND uv.role = 'primary'",
+        ).bind(handle).fetch_one(&pool).await.unwrap();
+        assert_eq!(rows, 1, "the detected vertical is written as the primary: {handle}");
+    }
+}

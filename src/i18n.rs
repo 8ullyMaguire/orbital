@@ -81,7 +81,7 @@ static STRINGS: &[Entry] = &[
     Entry("foot.feed_json", "JSON feed", "Feed JSON"),
     Entry("foot.rss", "RSS", "RSS"),
     Entry("foot.join", "Join", "Únete"),
-    Entry("foot.create", "Create a profile", "Crear un perfil"),
+    Entry("foot.create", "Add a profile", "Añade un perfil"),
     Entry("foot.signin", "Sign in", "Entrar"),
     Entry("foot.how", "How it works", "Cómo funciona"),
     Entry("foot.note", "a directory, not an algorithm. No ads, no trackers, no third-party scripts.",

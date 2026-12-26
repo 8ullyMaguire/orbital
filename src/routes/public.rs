@@ -231,6 +231,7 @@ pub async fn home(
             } else {
                 format!("/@{}", e.handle)
             },
+            handle: e.handle.clone(),
             title: e.title,
             description: e.description,
             category_label: e.category_label,
@@ -877,6 +878,7 @@ pub async fn search(
             } else {
                 format!("/@{}", e.handle)
             },
+            handle: e.handle.clone(),
             title: e.title,
             description: e.description,
             category_label: e.category_label,

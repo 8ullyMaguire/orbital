@@ -2120,3 +2120,41 @@ Gate: `cargo test` green — 31 suites, 85 lib, 77 http (five new tests), 8 cont
 gate pinned to login → 200 vs 403 on the ramp; upsert guard removed → 1 vs 0 on an adult-owned URL;
 query-strip removed → `secret` appears in the canonical key. Each mutation compiled and failed by
 assertion. Live numbers and commit in the handoff.
+
+**D63 — The guest contributes in one form, the claim CTA opens a claim form (2026-12-26).** Walking
+the live site as a signed-out visitor showed the open-contribution posture stopping at four
+points. A guest who added a profile got a user row with `password_hash NULL, claimed_at NULL` and
+a generated handle: `register` with that handle answered 409, `login` had no password, and the
+only route in was `POST /api/claim` — a Bluesky proof with no UI. The success screen said "Sign in
+to manage it", which could not work. A repeat of the same link spent a permit from
+`ORBITAL_ANON_DAILY_BUDGET` before the canonical-URL lookup, so eight no-op pastes took the
+guest's whole day (`contribution_log` records the refusal: `rate limited` on the owner's own
+URL, 2026-11-19). The contribute form's `<select>` defaulted to the first SFW vertical and
+always sent it, so an `onlyfans.com` link was filed under Video Games; `register`'s vertical
+list hid the adult vertical entirely. And every "Claim this" CTA linked to `/app/#/join`, the
+*add* form: there was no claim UI at all, so 48,615 imported profiles had no in-app path to
+ownership.
+
+Chosen: an optional `password` on `POST /api/contribute/profile` claims **the profile that
+request creates** and sets a session cookie; it is refused to claim anything that already
+existed (an existing URL is a lookup; a password on one is ignored and never sets a cookie).
+The repeat lookup runs before `spend()`. An empty `vertical` is read from the link's host
+(`text::detect_vertical`; unknown → `nsfw`, the existing default). `EntityCardView` carries the
+handle and the CTA becomes `/app/#/claim?handle=…`; the SPA gained a Claim mode (token from
+`GET /api/claim-token`, `POST /api/claim`, then a login with the same password) and offers all
+verticals on both Add and Create account, `minlength=8` matching `auth::hash_password`.
+
+Rejected: a post-hoc "set a password" endpoint for any unclaimed shell (it would let anyone
+claim an imported shell — the proof for those stays Bluesky); requiring a password on every
+anonymous add (the posture is no account needed); a new `claims` or `contributions` table
+(`contributors`/`contribution_log` already answer who did what); server-side vertical guess by
+bio/link text (a host map is the whole signal a bare URL carries).
+
+Gate: `cargo test --test contribution` 13 passed (five new: password claims and signs in;
+short password writes nothing; a password cannot take over an existing profile; a repeat does
+not spend the budget; an omitted vertical is detected); `cargo test` all suites green except
+`api_error_contract::an_axum_body_rejection_speaks_the_envelope`, which fails identically at
+HEAD (env-less 422→400 mapping in `polaris-core`, unrelated — reproduced with the work stashed).
+Mutations: restoring the `spend()` before the lookup → the repeat test fails with 429
+`retry_after_secs 86399`; never storing `password_hash` → the claim test fails; ignoring
+`detect_vertical` → the omitted-vertical test fails. Live walk in the handoff.

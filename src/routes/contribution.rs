@@ -43,12 +43,13 @@ pub struct ProfileIntake {
     pub display_name: String,
     #[serde(default)]
     pub bio: String,
-    #[serde(default = "default_vertical")]
+    /// Empty means "read it from the link" (`text::detect_vertical`), falling back to `nsfw`.
+    #[serde(default)]
     pub vertical: String,
-}
-
-fn default_vertical() -> String {
-    "nsfw".into()
+    /// Optional on an anonymous add: a password claims the profile this request creates and signs
+    /// the visitor in, so the next screen is the dashboard instead of a login they cannot pass.
+    #[serde(default)]
+    pub password: Option<String>,
 }
 
 /// The identity of a contribution is its canonical URL, not the name someone typed. Import shells
@@ -112,6 +113,7 @@ async fn unique_handle(pool: &PgPool, seed: &str) -> Result<String, AppError> {
 pub async fn contribute_profile(
     State(st): State<AppState>,
     MaybeUser(user): MaybeUser,
+    crate::auth::VisitorId(vid): crate::auth::VisitorId,
     ClientKey(client): ClientKey,
     Json(input): Json<ProfileIntake>,
 ) -> ApiResult<Response> {
@@ -127,33 +129,31 @@ pub async fn contribute_profile(
         }).await;
         return Err(e);
     }
-    if let Err(e) = contribution::spend(&st, &ClientKey(client.clone()), ACTION_PROFILE, user.as_ref()) {
-        let _ = contribution::record(&st.pool, contribution::Entry {
-            action: ACTION_PROFILE, decision: "refused", actor: user.as_ref(),
-            actor_handle: user.as_ref().map(|u| u.handle.as_str()),
-            visitor_hash: user.is_none().then(|| client.as_str()),
-            subject_type: Some("link"), subject_id: Some(&input.url),
-            before: None, after: None, reason: "rate limited", gate: contribution::gate_mode(&st, ACTION_PROFILE),
-            client_hash: Some(&client), request_id: None,
-        }).await;
-        return Err(e);
-    }
 
     let url = validate_link_url(&input.url)?;
-    let vertical = normalise_slug(&input.vertical)?;
-    if sqlx::query_as::<_, (String,)>("SELECT slug FROM verticals WHERE slug = $1")
-        .bind(&vertical)
-        .fetch_optional(&st.pool)
-        .await
-        .map_err(AppError::from)?
-        .is_none()
-    {
-        return Err(ApiError(AppError::Validation("no such vertical".into())));
-    }
 
+    // A repeat of the link already stored under the same name is a lookup, not a decision: it
+    // writes nothing and logs nothing, so it must not spend the visitor's daily budget. Checking
+    // this before `spend` is the difference between "already here" and a 24-hour 429.
     if let Some((shell_id, handle, old_name)) = shell_for_url(&st.pool, &url).await? {
         let new_name = if input.display_name.trim().is_empty() { old_name.clone() } else { input.display_name.trim().to_string() };
-        if new_name != old_name && user.is_none() {
+        if new_name == old_name {
+            return Ok((StatusCode::OK, Json(json!({
+                "already_existing": true, "handle": handle, "display_name": old_name, "url": url,
+            }))).into_response());
+        }
+        if let Err(e) = contribution::spend(&st, &ClientKey(client.clone()), ACTION_PROFILE, user.as_ref()) {
+            let _ = contribution::record(&st.pool, contribution::Entry {
+                action: ACTION_PROFILE, decision: "refused", actor: user.as_ref(),
+                actor_handle: user.as_ref().map(|u| u.handle.as_str()),
+                visitor_hash: user.is_none().then(|| client.as_str()),
+                subject_type: Some("link"), subject_id: Some(&input.url),
+                before: None, after: None, reason: "rate limited", gate: contribution::gate_mode(&st, ACTION_PROFILE),
+                client_hash: Some(&client), request_id: None,
+            }).await;
+            return Err(e);
+        }
+        if user.is_none() {
             // Finding a URL is not authority to rename someone. A logged-in contributor may correct
             // it and carries the blame in the log; an anonymous visitor is told to sign in.
             contribution::record(&st.pool, contribution::Entry {
@@ -169,13 +169,6 @@ pub async fn contribute_profile(
             return Err(ApiError(AppError::ForbiddenWithReason(
                 "sign in to correct an existing profile".into(),
             )));
-        }
-        if new_name == old_name {
-            // Nothing changed: a repeat POST is a lookup, not a decision. Logging it would bury
-            // real actions under identical rows (observed: 8 retries of one URL).
-            return Ok((StatusCode::OK, Json(json!({
-                "already_existing": true, "handle": handle, "display_name": old_name, "url": url,
-            }))).into_response());
         }
         sqlx::query("UPDATE users SET display_name = $2 WHERE id = $1")
             .bind(shell_id).bind(&new_name).execute(&st.pool).await.map_err(AppError::from)?;
@@ -194,6 +187,46 @@ pub async fn contribute_profile(
         }))).into_response());
     }
 
+    // An empty vertical is read from the link when the link says what it is; unknown stays the
+    // site default (`nsfw`), never the first SFW vertical in a dropdown.
+    let vertical = if input.vertical.trim().is_empty() {
+        crate::text::detect_vertical(&url).unwrap_or("nsfw").to_string()
+    } else {
+        normalise_slug(&input.vertical)?
+    };
+    if sqlx::query_as::<_, (String,)>("SELECT slug FROM verticals WHERE slug = $1")
+        .bind(&vertical)
+        .fetch_optional(&st.pool)
+        .await
+        .map_err(AppError::from)?
+        .is_none()
+    {
+        return Err(ApiError(AppError::Validation("no such vertical".into())));
+    }
+
+    // A password on an anonymous add is the claim: only the profile this request creates becomes
+    // the visitor's, so nothing that already existed can be taken over this way.
+    let password = if user.is_some() {
+        None
+    } else {
+        match input.password.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            Some(pw) => Some(crate::auth::hash_password(pw)?),
+            None => None,
+        }
+    };
+
+    if let Err(e) = contribution::spend(&st, &ClientKey(client.clone()), ACTION_PROFILE, user.as_ref()) {
+        let _ = contribution::record(&st.pool, contribution::Entry {
+            action: ACTION_PROFILE, decision: "refused", actor: user.as_ref(),
+            actor_handle: user.as_ref().map(|u| u.handle.as_str()),
+            visitor_hash: user.is_none().then(|| client.as_str()),
+            subject_type: Some("link"), subject_id: Some(&input.url),
+            before: None, after: None, reason: "rate limited", gate: contribution::gate_mode(&st, ACTION_PROFILE),
+            client_hash: Some(&client), request_id: None,
+        }).await;
+        return Err(e);
+    }
+
     let seed = derive_handle(&url, &input.display_name);
     let handle = unique_handle(&st.pool, &seed).await?;
     let display = if input.display_name.trim().is_empty() { handle.clone() } else { crate::text::truncate(input.display_name.trim(), 60) };
@@ -202,12 +235,14 @@ pub async fn contribute_profile(
         .bind(&vertical).fetch_one(&st.pool).await.map_err(AppError::from)?.0;
     let bio = crate::text::truncate(input.bio.trim(), 600);
 
+    let claimed_at: Option<chrono::DateTime<chrono::Utc>> = password.as_ref().map(|_| chrono::Utc::now());
     let mut tx = st.pool.begin().await.map_err(AppError::from)?;
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO users (handle, display_name, bio, accent, nsfw_enabled)
-         VALUES ($1,$2,$3,$4,$5) RETURNING id",
+        "INSERT INTO users (handle, display_name, bio, accent, nsfw_enabled, password_hash, claimed_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
     )
     .bind(&handle).bind(&display).bind(&bio).bind(&accent).bind(nsfw)
+    .bind(password.as_deref()).bind(claimed_at)
     .fetch_one(&mut *tx).await.map_err(AppError::from)?;
     sqlx::query(
         "INSERT INTO links (user_id, url, label, vertical_slug, position)
@@ -219,15 +254,24 @@ pub async fn contribute_profile(
         "INSERT INTO user_verticals (user_id, vertical_slug, role) VALUES ($1,$2,'primary')",
     )
     .bind(id).bind(&vertical).execute(&mut *tx).await.map_err(AppError::from)?;
+    let (actor_id, actor_handle, visitor_hash) = if password.is_some() {
+        (Some(id), Some(handle.as_str()), None)
+    } else {
+        (
+            user.as_ref().map(|u| u.id),
+            user.as_ref().map(|u| u.handle.as_str()),
+            user.is_none().then(|| client.as_str()),
+        )
+    };
     sqlx::query(
         "INSERT INTO contribution_log (action, decision, actor_id, actor_handle, visitor_hash,
             subject_type, subject_id, after_state, reason, gate_mode, client_hash)
          VALUES ($1,'applied',$2,$3,$4,'profile',$5,$6,$7,$8,$9)",
     )
     .bind(ACTION_PROFILE)
-    .bind(user.as_ref().map(|u| u.id))
-    .bind(user.as_ref().map(|u| u.handle.as_str()))
-    .bind(user.is_none().then(|| client.as_str()))
+    .bind(actor_id)
+    .bind(actor_handle)
+    .bind(visitor_hash)
     .bind(&handle)
     .bind(json!({"display_name": display, "url": url, "vertical": vertical}))
     .bind("profile created from a link")
@@ -236,9 +280,24 @@ pub async fn contribute_profile(
     .execute(&mut *tx).await.map_err(AppError::from)?;
     tx.commit().await.map_err(AppError::from)?;
 
-    Ok((StatusCode::CREATED, Json(json!({
-        "handle": handle, "display_name": display, "url": url, "already_existing": false,
-    }))).into_response())
+    let signed_in = password.is_some();
+    let mut res = (StatusCode::CREATED, Json(json!({
+        "handle": handle, "display_name": display, "url": url,
+        "already_existing": false, "vertical": vertical, "signed_in": signed_in,
+    }))).into_response();
+    if signed_in {
+        let token = crate::auth::new_token();
+        store::create_session(&st.pool, id, &token, 30).await.map_err(AppError::from)?;
+        store::touch_login(&st.pool, id).await.map_err(AppError::from)?;
+        if let Err(e) = store::adopt_visitor_prefs(&st.pool, &crate::prefs::visitor_hash(&vid), id).await {
+            tracing::warn!(error = %e, "visitor preferences not adopted");
+        }
+        res.headers_mut().append(
+            axum::http::header::SET_COOKIE,
+            crate::auth::session_cookie(&st.cfg, &token, 30),
+        );
+    }
+    Ok(res)
 }
 
 #[derive(Debug, Deserialize)]

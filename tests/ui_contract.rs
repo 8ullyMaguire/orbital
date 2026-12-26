@@ -46,7 +46,7 @@ fn catalogue_cards_do_not_nest_anchors() {
             "an anchor wrapping a catalogue card cannot contain the claim anchor"
         );
         assert!(tpl.contains(r#"<article class="vcard">"#));
-        assert!(tpl.contains(r#"class="btn btn-ghost btn-sm" href="/app/#/join""#));
+        assert!(tpl.contains(r#"class="btn btn-ghost btn-sm" href="/app/#/claim?handle={{ e.handle }}""#));
     }
 }
 

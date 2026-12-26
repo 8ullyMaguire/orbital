@@ -1158,6 +1158,14 @@ for overrides, with the owner granted everything.
   `Retry-After`, and is itself an audited decision.
 - `orbital modlog [--action] [--decision] [--q] [--limit]` is the offline read of the same rows.
 
+- The anonymous add is **one form**: the link is the only required field (D63). An empty vertical
+  is read from the link's host (`text::detect_vertical`, unknown → `nsfw`). A repeat of an
+  already-stored canonical link under the same name is a lookup and spends no budget. A password
+  on the add (≥ 8 characters) claims the profile that request creates and signs the contributor
+  in; it can never claim a profile that already existed. "Claim this" on a catalogue card opens
+  `/app/#/claim?handle=…` — the code, the Bluesky handle, a password, then a sign-in. A shell a
+  guest added without a password is claimable the same way (Bluesky proof).
+
 The log stores facts and decisions only: no prior, no boost, no "why this ranked here" (D27).
 
 ---

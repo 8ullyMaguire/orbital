@@ -176,6 +176,41 @@ pub fn validate_link_url(raw: &str) -> Result<String, AppError> {
     Ok(url.to_string())
 }
 
+/// The vertical a link-in-bio URL belongs to, read from its host alone. `None` means the link
+/// says nothing — the caller then keeps the site default (`nsfw`, because the catalogue leans
+/// adult and an adult profile must never land in an SFW leaderboard).
+pub fn detect_vertical(raw: &str) -> Option<&'static str> {
+    let url = Url::parse(raw.trim()).ok()?;
+    let host = url.host_str()?.trim_start_matches("www.").to_lowercase();
+    let matches = |d: &str| host == d || host.strip_suffix(d).is_some_and(|p| p.ends_with('.'));
+    const ADULT: &[&str] = &[
+        "onlyfans.com", "fansly.com", "manyvids.com", "loyalfans.com", "justfor.fans",
+        "mym.fans", "fanvue.com", "pornhub.com", "xvideos.com", "xhamster.com",
+        "chaturbate.com", "stripchat.com", "cam4.com", "livejasmin.com", "bongacams.com",
+        "faphouse.com", "adulttime.com", "avn.com", "xnxx.com", "youporn.com", "redgifs.com",
+    ];
+    if ADULT.iter().any(|d| matches(d)) {
+        return Some("nsfw");
+    }
+    const RULES: &[(&str, &str)] = &[
+        ("github.com", "dev"),
+        ("gitlab.com", "dev"),
+        ("codeberg.org", "dev"),
+        ("youtube.com", "youtube"),
+        ("youtu.be", "youtube"),
+        ("twitch.tv", "gaming"),
+        ("soundcloud.com", "music"),
+        ("bandcamp.com", "music"),
+        ("spotify.com", "music"),
+        ("substack.com", "writers"),
+        ("medium.com", "writers"),
+    ];
+    RULES
+        .iter()
+        .find(|(d, _)| matches(d))
+        .map(|(_, vertical)| *vertical)
+}
+
 /// Short display form of a URL: host + path, no scheme, no trailing slash.
 pub fn pretty_url(raw: &str) -> String {
     match Url::parse(raw) {
@@ -304,5 +339,20 @@ mod tests {
     fn accents_are_stable() {
         assert_eq!(accent_for("alice"), accent_for("alice"));
         assert_ne!(accent_for("alice"), accent_for("bob"));
+    }
+
+    #[test]
+    fn the_vertical_is_read_from_the_link_when_it_says_anything() {
+        assert_eq!(detect_vertical("https://onlyfans.com/someone"), Some("nsfw"));
+        assert_eq!(detect_vertical("https://www.fansly.com/someone"), Some("nsfw"));
+        assert_eq!(detect_vertical("https://sub.loyalfans.com/x"), Some("nsfw"));
+        assert_eq!(detect_vertical("https://github.com/someone"), Some("dev"));
+        assert_eq!(detect_vertical("https://youtu.be/abc"), Some("youtube"));
+        assert_eq!(detect_vertical("https://bandcamp.com/someone"), Some("music"));
+        assert_eq!(detect_vertical("https://substack.com/@someone"), Some("writers"));
+        // A link-in-bio page says nothing; not a suffix match on a lookalike domain either.
+        assert_eq!(detect_vertical("https://linktr.ee/someone"), None);
+        assert_eq!(detect_vertical("https://notonlyfans.com/someone"), None);
+        assert_eq!(detect_vertical("not a url"), None);
     }
 }

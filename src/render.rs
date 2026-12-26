@@ -282,6 +282,7 @@ pub struct HomeTemplate {
 #[derive(Clone)]
 pub struct EntityCardView {
     pub url: String,
+    pub handle: String,
     pub title: String,
     pub description: String,
     pub category_label: String,
