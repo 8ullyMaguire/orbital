@@ -1,6 +1,6 @@
 # Guest and new-user contribution — make it the shortest path
 
-Status: in flight (2026-12-26). Spec: `docs/SPEC.md` §9; decision: `docs/DECISIONS.md` D63.
+Status: shipped 2026-12-26 (`f9ffde3`, deployed as `93ab453`). Spec: `docs/SPEC.md` §9; decision: `docs/DECISIONS.md` D63.
 
 ## Problem
 
