@@ -56,6 +56,7 @@
     </div>
 
     <div class="pactions">
+      {% if !p.nsfw && !p.atlas_href.is_empty() %}<a class="btn btn-ghost btn-sm" href="{{ p.atlas_href }}" target="_blank" rel="noopener">Search Atlas for this creator</a>{% endif %}
       <button class="btn btn-ghost btn-sm" type="button" data-copy="{{ p.canonical }}">Copy profile link</button>
       <a class="btn btn-ghost btn-sm" href="/report?u={{ p.handle }}">Report</a>
       {% if p.is_self %}<a class="btn btn-sm" href="/app/#/profile">Edit your profile</a>{% endif %}
@@ -73,7 +74,7 @@
   <aside class="pside">
     {% if p.similar.len() > 0 %}
     <div class="side-card">
-      <h3>People like {{ p.first_name }}</h3>
+      <h2>People like {{ p.first_name }}</h2>
       <p class="muted sm">Shared tags, not paid placement.</p>
       <ul class="sim">
         {% for s in p.similar %}
@@ -83,13 +84,13 @@
     </div>
     {% else %}{% if !p.similar_reason.is_empty() %}
     <div class="side-card">
-      <h3>People like {{ p.first_name }}</h3>
+      <h2>People like {{ p.first_name }}</h2>
       <p class="muted sm">{{ p.similar_reason }}</p>
     </div>
     {% endif %}{% endif %}
 
     <div class="side-card">
-      <h3>In the directory</h3>
+      <h2>In the directory</h2>
       <ul class="side-list">
         <li><a href="/">All {% if p.total_members == 1 %}1 person{% else %}{{ p.total_members }} people{% endif %}</a></li>
         {% for b in p.verticals %}
