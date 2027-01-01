@@ -693,6 +693,8 @@ pub struct SimilarRow {
     pub display_name: String,
     pub shared_tags: Vec<String>,
     pub overlap: f64,
+    /// Shared scenes on StashDB with the seed, when the co-star graph (D77) has an edge for the pair.
+    pub costars: Option<i64>,
 }
 
 /// "Members like this one" as one query (D74) instead of `all_members` scored in Rust on every
@@ -749,13 +751,22 @@ pub async fn similar_members(
                         WHERE d.tag_slug NOT IN (SELECT tag_slug FROM boiler))
          SELECT u.id, u.handle, u.display_name,
                 array_agg(s.tag_slug ORDER BY ln(pop.n / s.df) DESC, s.tag_slug) AS shared_tags,
-                sum(ln(pop.n / s.df))::float8 AS overlap
+                sum(ln(pop.n / s.df))::float8 AS overlap,
+                -- D77 tie-break: of the members who share the same evidence tags, the ones who have
+                -- actually worked with the seed come first (120 members tie at 11.4 on her tags).
+                (SELECT round(e.score)::bigint FROM entity_edges e
+                  WHERE e.relation = 'related'
+                    AND ((e.a_entity = (SELECT entity_id FROM entity_people WHERE user_id = $1 AND role = 'subject' LIMIT 1)
+                          AND e.b_entity = (SELECT entity_id FROM entity_people WHERE user_id = u.id AND role = 'subject' LIMIT 1))
+                      OR (e.b_entity = (SELECT entity_id FROM entity_people WHERE user_id = $1 AND role = 'subject' LIMIT 1)
+                          AND e.a_entity = (SELECT entity_id FROM entity_people WHERE user_id = u.id AND role = 'subject' LIMIT 1)))
+                  LIMIT 1) AS costars
            FROM seed s
            JOIN tags t ON t.tag_slug = s.tag_slug AND t.user_id <> $1
            JOIN users u ON u.id = t.user_id AND u.hidden = false
            CROSS JOIN pop
           GROUP BY u.id, u.handle, u.display_name
-          ORDER BY overlap DESC, u.handle
+          ORDER BY overlap DESC, costars DESC NULLS LAST, u.handle
           LIMIT $2",
     )
     .bind(user_id)

@@ -659,7 +659,15 @@ pub async fn profile(
             let tags: Vec<String> = row
                 .map(|r| r.shared_tags.iter().take(3).cloned().collect())
                 .unwrap_or_default();
-            c.why = format!("shares {}", tags.join(", "));
+            c.why = match row.and_then(|r| r.costars) {
+                Some(n) if n > 0 => format!(
+                    "shares {} · {} scene{} together",
+                    tags.join(", "),
+                    n,
+                    if n == 1 { "" } else { "s" }
+                ),
+                _ => format!("shares {}", tags.join(", ")),
+            };
             // The sidebar's contribution to "how do people find you" rides on the link, or the click is
             // indistinguishable from a direct visit.
             c.url = format!("{}?s=similar", c.url);

@@ -100,3 +100,33 @@ async fn no_credits_imported_means_no_card(pool: PgPool) {
     let html = String::from_utf8_lossy(&bytes);
     assert!(!html.contains("Worked with"), "an empty co-star table renders nothing, not an empty box");
 }
+
+/// D77 as a tie-break: two members share the same evidence tags with her; the one she has worked
+/// with comes first, and the sidebar says how many scenes together (the 120-way tie measured on
+/// live was broken alphabetically before this).
+#[sqlx::test]
+async fn a_co_star_breaks_a_tag_tie_and_the_sidebar_says_so(pool: PgPool) {
+    let silk = member(&pool, "silk", "Silk Shadows").await;
+    let peer = member(&pool, "peer", "Peer Name").await;
+    let _alpha = member(&pool, "aaa-twin", "Twin Name").await;
+    for (user, tag) in [(silk, "sextpanther"), (silk, "throne"), (peer, "sextpanther"), (peer, "throne"),
+                        (_alpha, "sextpanther"), (_alpha, "throne")] {
+        sqlx::query("INSERT INTO tags (user_id, tag_slug) VALUES ($1, $2)")
+            .bind(user).bind(tag).execute(&pool).await.expect("tag");
+    }
+    import_costars(&pool, &[("silk".into(), "peer".into(), 12.0)]).await.expect("import");
+
+    let rows = store::similar_members(&pool, silk, 5).await.expect("similar").0;
+    let handles: Vec<&str> = rows.iter().map(|r| r.handle.as_str()).collect();
+    assert_eq!(handles, vec!["peer", "aaa-twin"], "the co-star sorts above the alphabetically earlier twin");
+    assert_eq!(rows[0].costars, Some(12));
+    assert_eq!(rows[1].costars, None);
+
+    // The sidebar sentence says the same thing.
+    let state = AppState { pool: pool.clone(), cfg: Arc::new(Config::for_test("http://orbital.test")), http: reqwest::Client::new() };
+    let app = orbital::build_router(state).await;
+    let res = app.oneshot(Request::get("/@silk").body(Body::empty()).unwrap()).await.expect("router");
+    let bytes = res.into_body().collect().await.expect("body").to_bytes();
+    let html = String::from_utf8_lossy(&bytes);
+    assert!(html.contains("shares sextpanther, throne · 12 scenes together"), "the tie-break is visible");
+}

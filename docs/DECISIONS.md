@@ -2560,3 +2560,18 @@ Storing the pair count as a `mentions`/`same_as` edge (those relations mean iden
 not work). Adding co-star weight to the "People like" formula now — the list is a different claim
 ("they worked together") and deserves its own card and its own wording; folding it into a tag
 score would make the number unexplainable.
+
+**Measured (D77, live).** Crawl: 720 batches of 40 performer ids → 1,294,029 scenes in 730 s at 8
+workers (resumable per batch). `costars.py edges`: 437,919 pairs; `orbital costars --file`:
+437,682 edges written, 437,600 in `entity_edges` over 16,578 entities, 0 unknown handles, 35
+self pairs (two handles resolving to one entity). `/@itstokyotime` now shows "Worked with Silk":
+7, 4, 4, 4, 4 scenes together. Caveat recorded: compilation/re-release scenes inflate the top
+counts (23neeo ↔ thomas-lee-xxx: 5,268 shared scenes) — the count is a scene-credit count, not
+distinct shoots.
+
+**Tie-break (same day).** 120 members tie at 11.4 on her three rare tags, so the sidebar used to
+break the tie alphabetically (addictedtoavery, aintchukash …). `store::similar_members` now adds
+`costars` — the `entity_edges` score between the two subject entities — and orders
+`overlap DESC, costars DESC NULLS LAST, handle`; the sidebar sentence appends "· 12 scenes together"
+when there is an edge. Test `a_co_star_breaks_a_tag_tie_and_the_sidebar_says_so` proves the
+co-star sorts above an alphabetically earlier twin with the same tags.
