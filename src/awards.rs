@@ -36,6 +36,21 @@ pub struct Candidate {
     pub title: String,
 }
 
+/// How many candidates one ballot deals a voter: the longest ranking a ballot may carry, so a
+/// voter can rank the whole hand.
+pub const HAND_SIZE: usize = MAX_RANKED;
+
+/// How many hands a voter may turn over. A reshuffle is a fresh random draw; the cap keeps one
+/// voter to a bounded number of looks at a category that holds tens of thousands of candidates.
+pub const MAX_DEAL: i64 = 10;
+
+/// A hand's seed: fixed per (year, category, voter, deal), so a page reload deals the same ten and
+/// the POST recomputes the hand the voter saw. The voter key is the account id or the visitor
+/// hash — the same identity the one-ballot rule uses.
+pub fn hand_seed(year: i32, category: &str, voter_key: &str, deal: i64) -> String {
+    format!("{year}:{category}:{voter_key}:{deal}")
+}
+
 /// One row of a tally. `rank` is the competition rank: equal points share it (1, 1, 3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Standing {

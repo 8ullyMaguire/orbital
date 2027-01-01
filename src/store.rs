@@ -2090,27 +2090,26 @@ pub async fn award_years(pool: &PgPool, current: i32) -> Result<Vec<i32>, AppErr
     .map_err(AppError::from)
 }
 
-/// The ballot's candidate search. Bounded to `limit` rows whatever the category holds; `q`
-/// narrows by title. `ELIGIBILITY` is the one rule.
-pub async fn ballot_candidates(
+/// The hand a ballot deals a voter: eligible candidates from `category`, ordered by a hash of the
+/// seed and the id. A pure function of the seed — a reload deals the same ten and the POST
+/// recomputes the hand the voter saw. Spreading the order by hash is what makes a 44,000-entry
+/// category as usable as a two-entry one without letting traffic decide who is worth ranking.
+pub async fn award_hand(
     pool: &PgPool,
     category: &str,
-    q: &str,
+    seed: &str,
     limit: i64,
 ) -> Result<Vec<Candidate>, AppError> {
     let elig = award_rules::ELIGIBILITY;
     let sql = format!(
         "SELECT e.slug, e.title FROM entities e
           WHERE e.category_slug = $1 AND {elig}
-            AND ($2 = '' OR e.title ILIKE $3)
-          ORDER BY e.title, e.slug
-          LIMIT $4"
+          ORDER BY md5($2 || ':' || e.id::text)
+          LIMIT $3"
     );
-    let like = format!("%{}%", q.replace('%', "").replace('_', ""));
     sqlx::query_as::<_, Candidate>(&sql)
         .bind(category)
-        .bind(q)
-        .bind(like)
+        .bind(seed)
         .bind(limit)
         .fetch_all(pool)
         .await

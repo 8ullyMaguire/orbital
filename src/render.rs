@@ -630,8 +630,11 @@ pub struct AwardCategoryTemplate {
     pub cast_ok: bool,
     pub picked: Vec<BallotLink>,
     pub p_csv: String,
-    pub q: String,
-    pub candidates: Vec<BallotLink>,
+    /// The hand's deal number: it travels in the form so the POST recomputes the same ten.
+    pub deal: i64,
+    pub hand: Vec<BallotLink>,
+    /// "Deal another ten" — empty on the last deal the cap allows.
+    pub next_href: String,
     pub standings: Vec<crate::awards::Standing>,
 }
 

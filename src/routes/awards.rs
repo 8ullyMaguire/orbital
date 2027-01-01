@@ -1,6 +1,12 @@
-//! The yearly creator awards: the pages, the ballot builder and the one write (D64).
+//! The yearly creator awards: the pages, the ballot builder and the one write (D64, D66).
 //!
-//! A ballot is built without JavaScript: every "Add" and "Remove" is a link whose `p` parameter is
+//! The ballot is a hand of ten candidates dealt at random from the category (D66), never a search:
+//! with tens of thousands of entries a search box would only ever find whoever the reader already
+//! had in mind, and the pop lists in front of it would make traffic decide the shortlist. A voter
+//! ranks at least two of the ten; the seed fixes the hand per (year, category, voter, deal), so a
+//! reload deals the same ten and the POST recomputes the hand the voter saw.
+//!
+//! The ballot builder is JavaScript-free: every "Add" and "Remove" is a link whose `p` parameter is
 //! the ordered comma-separated list so far, and the final submit is a form POST of that same list.
 //! One parameter instead of a repeated key because `serde_urlencoded` cannot deserialize a
 //! repeated key into a `Vec`.
@@ -23,7 +29,6 @@ use crate::store;
 use crate::AppState;
 
 pub const ACTION_VOTE: &str = "award.vote";
-const CANDIDATES_SHOWN: i64 = 50;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -35,9 +40,10 @@ pub fn router() -> Router<AppState> {
 #[derive(Deserialize)]
 pub struct AwardQuery {
     #[serde(default)]
-    pub q: String,
-    #[serde(default)]
     pub p: String,
+    /// Which hand of ten: 1 is the hand a first visit deals.
+    #[serde(default)]
+    pub d: Option<i64>,
     #[serde(default)]
     pub cast: Option<String>,
 }
@@ -75,13 +81,22 @@ fn stamp(t: Option<chrono::DateTime<Utc>>) -> String {
     t.map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string()).unwrap_or_default()
 }
 
-/// The ballot-building link: `/awards/{year}/{category}?p=<ordered slugs>&q=<search>`.
-fn award_href(year: i32, category: &str, q: &str, p: &str) -> String {
-    let mut href = format!("/awards/{year}/{category}?p={}", urlencode(p));
-    if !q.is_empty() {
-        href.push_str(&format!("&q={}", urlencode(q)));
+/// The ballot-building link: `/awards/{year}/{category}?d=<deal>&p=<ordered slugs>`.
+fn award_href(year: i32, category: &str, deal: i64, p: &str) -> String {
+    format!("/awards/{year}/{category}?d={deal}&p={}", urlencode(p))
+}
+
+/// The hand's deal number, clamped: a voter may reshuffle a bounded number of times.
+fn deal_of(d: Option<i64>) -> i64 {
+    d.unwrap_or(1).clamp(1, crate::awards::MAX_DEAL)
+}
+
+/// The identity a hand is dealt to — the same key the one-ballot rule uses.
+fn voter_key(user: Option<&User>, vid: &str) -> String {
+    match user {
+        Some(u) => format!("u:{}", u.id),
+        None => format!("v:{}", crate::prefs::visitor_hash(vid)),
     }
-    href
 }
 
 pub async fn year_page(
@@ -140,9 +155,13 @@ pub async fn category_page(
     let f = flags(year, now);
     let w = crate::awards::window(year);
 
-    // The pick list the voter is building. Every slug is re-resolved on every render: a slug that
-    // is not (or no longer) eligible is dropped, so the page cannot show or submit a candidate the
-    // POST would refuse.
+    let deal = deal_of(query.d);
+    let key = voter_key(user.as_ref(), &vid);
+    let seed = crate::awards::hand_seed(year, &category, &key, deal);
+    let hand = store::award_hand(&st.pool, &category, &seed, crate::awards::HAND_SIZE as i64).await?;
+
+    // The pick list the voter is building, restricted to the hand dealt: a slug that is not on this
+    // hand is dropped, so the page cannot show or submit a candidate the POST would refuse.
     let wanted: Vec<String> = query
         .p
         .split(',')
@@ -150,11 +169,6 @@ pub async fn category_page(
         .filter(|s| !s.is_empty())
         .map(String::from)
         .collect();
-    let resolved = if wanted.is_empty() {
-        Vec::new()
-    } else {
-        store::resolve_ballot(&st.pool, &category, &wanted).await?
-    };
     let mut picked: Vec<crate::awards::Candidate> = Vec::new();
     for slug in &wanted {
         if picked.len() >= crate::awards::MAX_RANKED {
@@ -163,8 +177,8 @@ pub async fn category_page(
         if picked.iter().any(|c| &c.slug == slug) {
             continue;
         }
-        if let Some((_, title, _)) = resolved.iter().find(|(s, _, _)| s == slug) {
-            picked.push(crate::awards::Candidate { slug: slug.clone(), title: title.clone() });
+        if let Some(c) = hand.iter().find(|c| &c.slug == slug) {
+            picked.push(c.clone());
         }
     }
     let p_csv = picked.iter().map(|c| c.slug.as_str()).collect::<Vec<_>>().join(",");
@@ -179,25 +193,24 @@ pub async fn category_page(
                 .collect();
             BallotLink {
                 title: c.title.clone(),
-                href: award_href(year, &category, &query.q, &rest.join(",")),
+                href: award_href(year, &category, deal, &rest.join(",")),
             }
         })
         .collect();
 
-    let candidates: Vec<BallotLink> =
-        store::ballot_candidates(&st.pool, &category, &query.q, CANDIDATES_SHOWN)
-            .await?
-            .into_iter()
-            .filter(|c| !picked.iter().any(|p| p.slug == c.slug))
-            .map(|c| {
-                let next = if p_csv.is_empty() {
-                    c.slug.clone()
-                } else {
-                    format!("{p_csv},{}", c.slug)
-                };
-                BallotLink { title: c.title, href: award_href(year, &category, &query.q, &next) }
-            })
-            .collect();
+    let hand_links: Vec<BallotLink> = hand
+        .iter()
+        .filter(|c| !picked.iter().any(|p| p.slug == c.slug))
+        .map(|c| {
+            let next = if p_csv.is_empty() { c.slug.clone() } else { format!("{p_csv},{}", c.slug) };
+            BallotLink { title: c.title.clone(), href: award_href(year, &category, deal, &next) }
+        })
+        .collect();
+    let next_href = if deal < crate::awards::MAX_DEAL {
+        format!("/awards/{year}/{category}?d={}", deal + 1)
+    } else {
+        String::new()
+    };
 
     let visitor_hash = crate::prefs::visitor_hash(&vid);
     let (voter_id, voter_hash) = match user.as_ref() {
@@ -232,8 +245,9 @@ pub async fn category_page(
         cast_ok: query.cast.as_deref() == Some("1"),
         picked: picked_links,
         p_csv,
-        q: query.q,
-        candidates,
+        deal,
+        hand: hand_links,
+        next_href,
         standings,
     })
 }
@@ -242,6 +256,9 @@ pub async fn category_page(
 pub struct BallotForm {
     #[serde(default)]
     pub ranking: String,
+    /// The deal the voter was looking at; the hand is recomputed from it, never taken on trust.
+    #[serde(default)]
+    pub deal: Option<i64>,
 }
 
 /// Guard, bucket, validate, write — in that order, and the write is the unique index's answer,
@@ -278,10 +295,17 @@ pub async fn cast(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    let resolved = store::resolve_ballot(&st.pool, &category, &slugs).await?;
-    let eligible: Vec<String> = resolved.iter().map(|(s, _, _)| s.clone()).collect();
-    crate::awards::validate_ranking(&slugs, &eligible)
+    // The ballot must be drawn from the hand this voter was dealt (D66): the hand is recomputed
+    // from the same seed the page used, so a crafted POST cannot vote for anyone it likes and a
+    // voter cannot wait for a favourite — the ten were random, the ordering is theirs.
+    let deal = deal_of(form.deal);
+    let key = voter_key(user.as_ref(), &vid);
+    let seed = crate::awards::hand_seed(year, &category, &key, deal);
+    let hand = store::award_hand(&st.pool, &category, &seed, crate::awards::HAND_SIZE as i64).await?;
+    let hand_slugs: Vec<String> = hand.iter().map(|c| c.slug.clone()).collect();
+    crate::awards::validate_ranking(&slugs, &hand_slugs)
         .map_err(|e| PageError(AppError::Validation(e.message().to_string())))?;
+    let resolved = store::resolve_ballot(&st.pool, &category, &slugs).await?;
     let ranking: Vec<Uuid> = crate::awards::ordered_ids(&slugs, &resolved);
 
     let visitor_hash = crate::prefs::visitor_hash(&vid);

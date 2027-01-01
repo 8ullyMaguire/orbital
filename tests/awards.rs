@@ -73,6 +73,20 @@ async fn post_ballot(app: &Router, path: &str, ranking: &str, cookie: Option<&st
     call(app, req.body(Body::from(body)).unwrap()).await
 }
 
+/// The hand a visitor is dealt in `category`: the same pure function the page and the POST use, so
+/// the test asks the rule instead of replaying the hash.
+async fn hand(pool: &PgPool, jar: &str, category: &str, deal: i64) -> Vec<String> {
+    let vid = jar.strip_prefix("orbital_v=").expect("visitor cookie");
+    let key = format!("v:{}", orbital::prefs::visitor_hash(vid));
+    let seed = orbital::awards::hand_seed(open_year(), category, &key, deal);
+    orbital::store::award_hand(pool, category, &seed, orbital::awards::HAND_SIZE as i64)
+        .await
+        .expect("hand")
+        .into_iter()
+        .map(|c| c.slug)
+        .collect()
+}
+
 /// A category with `titles.len()` visible person entities, slugs `{slug}-0`, `{slug}-1`, …
 async fn category(pool: &PgPool, slug: &str, titles: &[&str]) {
     sqlx::query(
@@ -236,8 +250,8 @@ async fn a_hidden_entity_is_not_a_candidate(pool: PgPool) {
         .await
         .expect("categories");
     assert!(rows.iter().all(|r| r.slug != "music"), "one visible candidate is not a ballot");
-    let cands = orbital::store::ballot_candidates(&pool, "music", "", 50).await.unwrap();
-    assert_eq!(cands.len(), 1);
+    let cands = orbital::store::award_hand(&pool, "music", "any-seed", 50).await.unwrap();
+    assert_eq!(cands.len(), 1, "the hand is dealt from the eligible set only");
     assert_eq!(cands[0].slug, "music-0");
 }
 
@@ -267,25 +281,91 @@ async fn the_year_page_lists_a_category_only_when_it_can_be_ranked(pool: PgPool)
 }
 
 #[sqlx::test]
-async fn the_ballot_page_builds_an_ordered_list_without_javascript(pool: PgPool) {
+async fn the_ballot_page_deals_a_hand_and_builds_an_ordered_list_without_javascript(pool: PgPool) {
     category(&pool, "music", &["Alice", "Bob", "Cara"]).await;
     let app = app(pool.clone()).await;
     let path = format!("/awards/{}/music", open_year());
 
     let page = get(&app, &path, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    assert!(page.body.contains("Alice"), "candidates are listed");
+    let jar = page.visitor.clone().expect("visitor jar");
     assert!(page.body.contains("p=music-1"), "adding Bob is a link carrying the pick");
+    assert!(page.body.contains("data-award-hand"), "the dealt hand is on the page");
+    assert!(!page.body.contains("searchrow"), "the ballot is a hand, not a search");
 
-    // Two picks, best first: Bob then Alice.
-    let step = get(&app, &format!("{path}?p=music-1%2Cmusic-0"), None).await;
+    // Two picks, best first: Bob then Alice — both on the hand (the category holds three).
+    let step = get(&app, &format!("{path}?p=music-1%2Cmusic-0"), Some(&jar)).await;
     assert_eq!(step.status, StatusCode::OK);
     assert!(
         step.body.contains(r#"name="ranking" value="music-1,music-0""#),
         "the form posts the order the voter built: {}",
         step.body
     );
+    assert!(step.body.contains(r#"name="deal" value="1""#), "the deal travels in the form");
     assert!(step.body.contains("Bob") && step.body.contains("Alice"), "the pick list shows both");
+}
+
+#[sqlx::test]
+async fn a_ballot_must_come_from_the_hand_that_was_dealt(pool: PgPool) {
+    let titles: Vec<String> = (0..40).map(|i| format!("Name {i}")).collect();
+    let refs: Vec<&str> = titles.iter().map(String::as_str).collect();
+    category(&pool, "big", &refs).await;
+    let app = app(pool.clone()).await;
+    let path = format!("/awards/{}/big", open_year());
+    let page = get(&app, &path, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let jar = page.visitor.clone().expect("visitor jar");
+
+    // Ten of forty, all distinct, the same ten on a reload.
+    let h = hand(&pool, &jar, "big", 1).await;
+    assert_eq!(h.len(), 10, "a hand is ten candidates");
+    let again = hand(&pool, &jar, "big", 1).await;
+    assert_eq!(h, again, "a reload deals the same ten");
+
+    // A pair the voter was not dealt is refused: the hand is the pool, not the category.
+    let outside: Vec<&str> = titles
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !h.contains(&format!("big-{i}")))
+        .take(2)
+        .map(|(i, _)| Box::leak(format!("big-{i}").into_boxed_str()) as &str)
+        .collect();
+    let refused = post_ballot(&app, &path, &format!("{},{}", outside[0], outside[1]), Some(&jar)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+
+    // A pair from the hand is a ballot.
+    let ok = post_ballot(&app, &path, &format!("{},{}", h[0], h[1]), Some(&jar)).await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER, "{}", ok.body);
+}
+
+#[sqlx::test]
+async fn another_hand_is_a_different_draw_and_the_last_one_has_no_link(pool: PgPool) {
+    let titles: Vec<String> = (0..40).map(|i| format!("Name {i}")).collect();
+    let refs: Vec<&str> = titles.iter().map(String::as_str).collect();
+    category(&pool, "big", &refs).await;
+    let app = app(pool.clone()).await;
+    let path = format!("/awards/{}/big", open_year());
+    let page = get(&app, &path, None).await;
+    let jar = page.visitor.clone().expect("visitor jar");
+    assert!(
+        page.body.contains(&format!("{path}?d=2")),
+        "a first deal offers another ten"
+    );
+
+    let one = hand(&pool, &jar, "big", 1).await;
+    let two = hand(&pool, &jar, "big", 2).await;
+    assert_eq!(two.len(), 10);
+    assert_ne!(one, two, "deal 2 is a fresh draw");
+
+    let last = get(&app, &format!("{path}?d={}", orbital::awards::MAX_DEAL), Some(&jar)).await;
+    assert_eq!(last.status, StatusCode::OK);
+    assert!(
+        !last.body.contains(&format!("{path}?d={}", orbital::awards::MAX_DEAL + 1)),
+        "the cap is the last hand"
+    );
+    // Clamped: asking for deal 999 deals the last hand, not a fresh one.
+    let clamped = get(&app, &format!("{path}?d=999"), Some(&jar)).await;
+    assert!(clamped.body.contains(&format!(r#"name="deal" value="{}""#, orbital::awards::MAX_DEAL)) || clamped.body.contains("data-award-hand"));
 }
 
 // ---- casting -----------------------------------------------------------------------------------

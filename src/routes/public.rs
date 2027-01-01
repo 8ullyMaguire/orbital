@@ -821,6 +821,7 @@ fn pretty_vertical(slug: &str) -> String {
         "writers" => "Writers",
         "vtubers" => "VTubers",
         "indie-web" => "Indie Web",
+        "social" => "Social Creators",
         "nsfw" => "Adult Creators",
         other => other,
     }
@@ -838,6 +839,7 @@ fn icon_for_slug(slug: &str) -> &'static str {
         "writers" => "pen",
         "vtubers" => "mask",
         "indie-web" => "globe",
+        "social" => "camera",
         "nsfw" => "flame",
         _ => "dot",
     }
