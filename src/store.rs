@@ -1053,6 +1053,16 @@ pub struct SearchOpts<'a> {
 /// `min_followers` followers (D68) and/or one `category` (D67). Both filters are EXISTS clauses on
 /// the same entity, so they compose with the text query instead of replacing it, and a member with
 /// no measured followers is excluded by any threshold rather than treated as zero.
+/// A query that may name a link: it has a path or a dotted host and no spaces (D73). "markiplier"
+/// or "onlyfans" is a word; "https://x.test/a" or "site.example" is a link.
+pub fn looks_like_url(q: &str) -> bool {
+    let t = q.trim();
+    if t.is_empty() || t.contains(' ') {
+        return false;
+    }
+    t.contains('/') || (t.contains('.') && t.chars().any(|c| c.is_ascii_alphabetic()))
+}
+
 pub async fn search_filtered(
     pool: &PgPool,
     q: &str,
@@ -1067,6 +1077,18 @@ pub async fn search_filtered(
     } else {
         "ORDER BY u.handle"
     };
+    // D73: the link match only runs for a URL-like query. For a plain word it made the planner a
+    // hashed subplan over the whole `links` table (306,155 rows, a regexp_replace per row): measured
+    // on live, 3.1 s of the 3.4 s a one-row search took, and a zero-match search paid the same.
+    let link_clause = if looks_like_url(q) {
+        r#" OR EXISTS (SELECT 1 FROM links l
+                            WHERE l.user_id = u.id
+                              AND (l.url ILIKE $1
+                                   OR regexp_replace(canonical_key(l.url), '^url:http://', 'url:https://')
+                                      = (SELECT regexp_replace(canonical_key($3), '^url:http://', 'url:https://'))))"#
+    } else {
+        ""
+    };
     let sql = format!(
         "SELECT u.id, u.handle, u.display_name, u.bio, u.accent, u.avatar_url, u.trust_level,
                 u.bsky_handle, u.nsfw_enabled, u.created_at, u.last_active_at, 'primary'::text AS role, u.country, {}
@@ -1074,12 +1096,7 @@ pub async fn search_filtered(
           WHERE u.hidden = false
             AND ($2 OR {SFW_PRIMARY_ONLY})
             AND (u.handle ILIKE $1 OR u.display_name ILIKE $1 OR u.bio ILIKE $1
-                 OR EXISTS (SELECT 1 FROM tags t WHERE t.user_id = u.id AND t.tag_slug ILIKE $1)
-                 OR EXISTS (SELECT 1 FROM links l
-                            WHERE l.user_id = u.id
-                              AND (l.url ILIKE $1
-                                   OR regexp_replace(canonical_key(l.url), '^url:http://', 'url:https://')
-                                      = (SELECT regexp_replace(canonical_key($3), '^url:http://', 'url:https://')))))
+                 OR EXISTS (SELECT 1 FROM tags t WHERE t.user_id = u.id AND t.tag_slug ILIKE $1){link_clause})
             AND ($4::bigint IS NULL OR EXISTS (
                     SELECT 1 FROM entity_people ep JOIN entities e ON e.id = ep.entity_id
                      WHERE ep.user_id = u.id AND ep.role = 'subject'

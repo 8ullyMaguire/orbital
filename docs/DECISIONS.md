@@ -2407,3 +2407,22 @@ statistics (was ~3.5 s); the ILIKE part alone was 361 ms before the bio index.
 
 **Rejected.** Caching the stats in a materialised view (another thing to invalidate; the per-row
 form is cheap enough). Dropping the stats from lists (the cards are built on them).
+
+## D73 — The link match runs only for a URL-like query (2027-01-01)
+
+**Problem.** After D72 the search was still 3.4 s for one returned row, and the same 3.4 s for a
+query matching nothing. `EXPLAIN ANALYZE` on the live statement showed why: the `OR EXISTS (SELECT 1
+FROM links l WHERE l.user_id = u.id AND (l.url ILIKE $1 OR regexp_replace(canonical_key(l.url), …)
+= $x))` branch became a **hashed subplan** — a sequential scan of all 306,155 links with a
+`regexp_replace` per row. 3,135 ms of the 3,400 ms.
+
+**Decision.** `looks_like_url(q)` (a path `/` or a dotted host, no spaces) gates the clause: a
+plain word search covers handle, display name, bio and tags only; a URL-like query still matches
+links the old way. A word inside a URL is no longer a search match ("onlyfans" no longer lists every
+member whose links point at onlyfans.com — that was never a useful filter).
+
+**Rejected.** A trigram index on `links.url` (it would not be used while the OR carries the
+`regexp_replace(...)` expression; and the expression is what matches `http` vs `https` spellings).
+Rewriting the canonical comparison into an indexed column (a migration plus a backfill of 306k rows
+for a branch reached only by pasted URLs, which D65 already resolves to `/@member` before the
+query). Dropping the link branch entirely (a pasted non-profile URL still finds the member).

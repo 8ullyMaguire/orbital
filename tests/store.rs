@@ -266,3 +266,39 @@ async fn the_fixture_cleanup_takes_the_fixtures_and_nothing_else(pool: PgPool) {
     let (users, links) = orbital::store::delete_fixtures(&pool).await.expect("the second run");
     assert_eq!((users, links), (0, 0));
 }
+
+#[test]
+fn a_query_only_counts_as_a_link_when_it_looks_like_one() {
+    // D73: a plain word no longer makes the planner scan all 306k links.
+    assert!(!orbital::store::looks_like_url("markiplier"));
+    assert!(!orbital::store::looks_like_url("onlyfans"));
+    assert!(!orbital::store::looks_like_url("two words.test"));
+    assert!(!orbital::store::looks_like_url(""));
+    assert!(orbital::store::looks_like_url("https://x.test/a"));
+    assert!(orbital::store::looks_like_url("site.example"));
+    assert!(orbital::store::looks_like_url("instagram.com/someone"));
+}
+
+#[sqlx::test]
+async fn a_link_is_searched_by_its_url_and_not_by_a_word_inside_it(pool: PgPool) {
+    sqlx::query("INSERT INTO users (handle, display_name, trust_level) VALUES ('linker', 'Linker', 0)")
+        .execute(&pool)
+        .await
+        .expect("user");
+    let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE handle = 'linker'")
+        .fetch_one(&pool)
+        .await
+        .expect("id");
+    sqlx::query("INSERT INTO links (user_id, url, label, position) VALUES ($1, 'https://site.example/zzqx', 'site', 0)")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("link");
+
+    let opts = orbital::store::SearchOpts { min_followers: None, category: None, order: None, countries: None };
+    let hits = orbital::store::search_filtered(&pool, "site.example", false, opts).await.expect("search");
+    assert!(hits.0.iter().any(|m| m.handle == "linker"), "a URL-like query finds the member by the link");
+    let opts = orbital::store::SearchOpts { min_followers: None, category: None, order: None, countries: None };
+    let none = orbital::store::search_filtered(&pool, "zzqx", false, opts).await.expect("search");
+    assert!(!none.0.iter().any(|m| m.handle == "linker"), "a bare word is not matched against the links");
+}
