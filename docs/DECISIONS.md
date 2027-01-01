@@ -2384,3 +2384,26 @@ coverage step; it needs its own query pass over the 13,589 imported QIDs).
 
 **Never.** Country is a directory filter, never an ordering signal for awards (D64: best, not most
 popular), and a bio that names no country stays NULL — the same rule as a follower count.
+
+## D72 — The member stats are read per row, and the bio has a trigram index (2027-01-01)
+
+**Problem.** On live every member-stats page had become slow: `/api/v1/search?q=zzzznotfound` (zero
+matches) 3.9 s, `/feed.xml` 5–10 s, `/@markiplier` 10 s, `/` answered 000 at 20 s. Two causes,
+measured with `EXPLAIN ANALYZE` on the host:
+- `member_stats_from` joined five sub-selects that each aggregated the whole table (`source_hits`
+  253,690 rows, `tags`, `user_verticals`, `tag_endorsements`) into hash tables before the LIMIT; a
+  zero-match query paid for all of it;
+- the bio was matched with `ILIKE '%term%'` and had no trigram index (display_name and handle had
+  one), so every search scanned 62k bios: 361 ms of the query on its own.
+
+**Decision.** `member_stats_from` is now five `LEFT JOIN LATERAL`s over the outer `u.id`, so the
+aggregates read only the rows of the users the query returned (same column list, same semantics:
+per-session distinct counts, the oldest hit per session for attention — `DISTINCT ON
+(sh.session_hash)` with the user fixed by the lateral). Migration 0017 adds
+`users_bio_trgm` (gin, `gin_trgm_ops`), the same shape as `users_display_trgm`.
+
+**Measured.** Markiplier-shaped search with the lateral SQL + live indexes: 455 ms including the
+statistics (was ~3.5 s); the ILIKE part alone was 361 ms before the bio index.
+
+**Rejected.** Caching the stats in a materialised view (another thing to invalidate; the per-row
+form is cheap enough). Dropping the stats from lists (the cards are built on them).

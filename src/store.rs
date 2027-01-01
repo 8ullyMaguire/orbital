@@ -126,12 +126,15 @@ fn member_stats(ctx: &str) -> String {
 /// a category counts for that category, and a click with no context counts everywhere (D1's rule,
 /// unchanged — only the loop around it moved into SQL).
 fn member_stats_from(ctx: &str) -> String {
+    // D72: every branch is a LATERAL over the outer row, so the aggregates read only the rows of
+    // the users the query actually returned. The previous shape aggregated the whole of
+    // source_hits / tags / user_verticals into hash tables first, whatever the LIMIT: measured on
+    // live, `/api/v1/search?q=zzzznotfound` (zero matches) still took 3.9 s and a feed 5 s.
     format!(
         r#"
       FROM users u
-      LEFT JOIN (
-          SELECT sh.user_id,
-                 count(DISTINCT sh.session_hash)::bigint AS visitors,
+      LEFT JOIN LATERAL (
+          SELECT count(DISTINCT sh.session_hash)::bigint AS visitors,
                  count(DISTINCT sh.session_hash) FILTER (
                      WHERE sh.created_at > now() - interval '7 days')::bigint AS visitors_7d,
                  count(DISTINCT sh.session_hash) FILTER (
@@ -139,38 +142,36 @@ fn member_stats_from(ctx: &str) -> String {
                        AND sh.created_at <  now() - interval '7 days')::bigint AS visitors_prev,
                  count(*)::bigint AS clicks
             FROM source_hits sh
-           WHERE ({ctx} IS NULL OR sh.vertical_context = {ctx} OR sh.vertical_context IS NULL)
-           GROUP BY sh.user_id
-      ) st ON st.user_id = u.id
-      LEFT JOIN (
-          SELECT h.user_id,
-                 sum(1.0 + ln(greatest(coalesce(h.position, 1), 1)::float8))::float8 AS attention,
+           WHERE sh.user_id = u.id
+             AND ({ctx} IS NULL OR sh.vertical_context = {ctx} OR sh.vertical_context IS NULL)
+      ) st ON true
+      LEFT JOIN LATERAL (
+          SELECT sum(1.0 + ln(greatest(coalesce(h.position, 1), 1)::float8))::float8 AS attention,
                  sum((1.0 + ln(greatest(coalesce(h.position, 1), 1)::float8))
                      * power(0.5, extract(epoch FROM (now() - h.created_at)) / 86400.0 / 90.0))::float8 AS recent
-            FROM (SELECT DISTINCT ON (sh.user_id, sh.session_hash)
-                         sh.user_id, sh.session_hash, sh.position, sh.created_at
+            FROM (SELECT DISTINCT ON (sh.session_hash)
+                         sh.session_hash, sh.position, sh.created_at
                     FROM source_hits sh
-                   WHERE ({ctx} IS NULL OR sh.vertical_context = {ctx} OR sh.vertical_context IS NULL)
-                   ORDER BY sh.user_id, sh.session_hash, sh.created_at) h
-           GROUP BY h.user_id
-      ) at ON at.user_id = u.id
-      LEFT JOIN (
-          SELECT t.user_id, array_agg(t.tag_slug ORDER BY t.tag_slug) AS tags
-            FROM tags t GROUP BY t.user_id
-      ) tg ON tg.user_id = u.id
-      LEFT JOIN (
-          SELECT uv.user_id,
-                 array_agg(v.slug ORDER BY CASE WHEN uv.role = 'primary' THEN 0 ELSE 1 END, v.sort) AS verticals
+                   WHERE sh.user_id = u.id
+                     AND ({ctx} IS NULL OR sh.vertical_context = {ctx} OR sh.vertical_context IS NULL)
+                   ORDER BY sh.session_hash, sh.created_at) h
+      ) at ON true
+      LEFT JOIN LATERAL (
+          SELECT array_agg(t.tag_slug ORDER BY t.tag_slug) AS tags
+            FROM tags t WHERE t.user_id = u.id
+      ) tg ON true
+      LEFT JOIN LATERAL (
+          SELECT array_agg(v.slug ORDER BY CASE WHEN uv.role = 'primary' THEN 0 ELSE 1 END, v.sort) AS verticals
             FROM user_verticals uv JOIN verticals v ON v.slug = uv.vertical_slug
-           GROUP BY uv.user_id
-      ) vv ON vv.user_id = u.id
-      LEFT JOIN (
-          SELECT x.user_id, LEAST(1.0, max(x.cnt)::float8 / {full})::float8 AS endorse
-            FROM (SELECT t2.user_id, count(*) AS cnt
+           WHERE uv.user_id = u.id
+      ) vv ON true
+      LEFT JOIN LATERAL (
+          SELECT LEAST(1.0, max(x.cnt)::float8 / {full})::float8 AS endorse
+            FROM (SELECT count(*) AS cnt
                     FROM tags t2 JOIN tag_endorsements te ON te.tag_slug = t2.tag_slug
-                   GROUP BY t2.user_id, t2.tag_slug) x
-           GROUP BY x.user_id
-      ) en ON en.user_id = u.id
+                   WHERE t2.user_id = u.id
+                   GROUP BY t2.tag_slug) x
+      ) en ON true
 "#,
         full = crate::governance::ENDORSE_FULL
     )
