@@ -716,14 +716,17 @@ pub async fn similar_members(
     let c: Counts = sqlx::query_as(
         "WITH pop AS (SELECT count(*)::bigint AS n FROM users WHERE hidden = false),
               df AS (SELECT t.tag_slug, count(*)::bigint AS df FROM tags t
-                       JOIN users u ON u.id = t.user_id AND u.hidden = false GROUP BY 1)
+                       JOIN users u ON u.id = t.user_id AND u.hidden = false GROUP BY 1),
+              boiler AS (SELECT tag_slug FROM df, pop
+                          WHERE df.df >= $2 AND df.df::float8 >= pop.n * $3)
          SELECT (SELECT n FROM pop) AS pool,
                 (SELECT count(*)::bigint FROM tags WHERE user_id = $1) AS mine,
-                (SELECT count(*)::bigint FROM tags t JOIN df USING (tag_slug)
-                  WHERE t.user_id = $1 AND df.df < $2) AS rare_mine",
+                (SELECT count(*)::bigint FROM tags t
+                  WHERE t.user_id = $1 AND t.tag_slug NOT IN (SELECT tag_slug FROM boiler)) AS rare_mine",
     )
     .bind(user_id)
     .bind(crate::neighbours::BOILERPLATE_DF)
+    .bind(crate::neighbours::BOILERPLATE_SHARE)
     .fetch_one(pool)
     .await?;
     if c.mine == 0 {
@@ -739,9 +742,11 @@ pub async fn similar_members(
         "WITH pop AS (SELECT count(*)::float8 AS n FROM users WHERE hidden = false),
               df AS (SELECT t.tag_slug, count(*)::float8 AS df FROM tags t
                        JOIN users u ON u.id = t.user_id AND u.hidden = false GROUP BY 1),
+              boiler AS (SELECT tag_slug FROM df, pop
+                          WHERE df.df >= $3 AND df.df >= pop.n * $4),
               seed AS (SELECT d.tag_slug, d.df FROM df d
                          JOIN tags t ON t.tag_slug = d.tag_slug AND t.user_id = $1
-                        WHERE d.df < $3)
+                        WHERE d.tag_slug NOT IN (SELECT tag_slug FROM boiler))
          SELECT u.id, u.handle, u.display_name,
                 array_agg(s.tag_slug ORDER BY ln(pop.n / s.df) DESC, s.tag_slug) AS shared_tags,
                 sum(ln(pop.n / s.df))::float8 AS overlap
@@ -756,6 +761,7 @@ pub async fn similar_members(
     .bind(user_id)
     .bind(limit)
     .bind(crate::neighbours::BOILERPLATE_DF)
+    .bind(crate::neighbours::BOILERPLATE_SHARE)
     .fetch_all(pool)
     .await?;
     if rows.is_empty() {

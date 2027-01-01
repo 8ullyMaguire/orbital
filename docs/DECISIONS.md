@@ -2444,10 +2444,14 @@ vertical ring, `vertical_members` (50,988 members in nsfw) on every profile view
 the page took.
 
 **Decision.**
-- `neighbours::BOILERPLATE_DF = 1000`: a tag a thousand members or more carry is boilerplate and is
-  dropped from both sides before any overlap is scored (12 tags on live today, starting at performer
-  46,250). The threshold is absolute, not a share of the pool, so a small pool cannot turn every tag
-  into boilerplate; the number has one home.
+- boilerplate = a tag carried by **at least 1,000 members AND at least one in ten** of the visible
+  directory (`neighbours::BOILERPLATE_DF`, `BOILERPLATE_SHARE`), dropped from both sides before any
+  overlap is scored. On live: 7 tags (performer 46,250, instagram 33,892, onlyfans 31,104, amateur
+  22,430, x 11,876, tiktok 10,807, youtube); loyalfans (2,053), throne (1,613), sextpanther (851)
+  stay evidence. The absolute floor keeps a small pool from calling every tag boilerplate, the share
+  keeps the floor from calling "loyalfans" everybody's tag — a floor-only rule left her with just one
+  evidence tag (sextpanther) and five identical "shares sextpanther" rows; the two-condition rule
+  restored "loyalfans, throne, sextpanther" on her record.
 - `store::similar_members(pool, user_id, limit)` — one SQL query: df per tag over visible members,
   seed = the member's rare tags, weight `ln(population / df)`, tie by handle, `shared_tags` ordered
   by rarity. The three reasons (no tags / nothing shared / alone) are decided in the same call from

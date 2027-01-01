@@ -27,6 +27,13 @@ use crate::overlap::Overlap;
 /// — apply the same rule, and the number lives here only.
 pub const BOILERPLATE_DF: i64 = 1000;
 
+/// ...and boilerplate also requires the tag to be carried by at least one member in ten. Both
+/// conditions: the absolute floor keeps a small pool from calling every tag boilerplate, and the
+/// share keeps a big directory from treating "loyalfans" (2,053 of 62,317 — 3%) as everybody's tag.
+/// On live today this excludes 7 tags (performer 46,250, instagram 33,892, onlyfans 31,104, amateur
+/// 22,430, x 11,876, tiktok 10,807, youtube) and keeps loyalfans, throne, sextpanther, justforfans.
+pub const BOILERPLATE_SHARE: f64 = 0.10;
+
 /// Why a neighbourhood is empty — or that it is not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
@@ -110,7 +117,11 @@ pub fn similar(members: &[MemberStat], target: &MemberStat, n: usize) -> Neighbo
             *df.entry(t.as_str()).or_default() += 1;
         }
     }
-    let evidence = |t: &String| df.get(t.as_str()).copied().unwrap_or(0) < BOILERPLATE_DF;
+    let pool = members.len().max(1) as f64;
+    let evidence = |t: &String| {
+        let d = df.get(t.as_str()).copied().unwrap_or(0);
+        d < BOILERPLATE_DF || (d as f64) < BOILERPLATE_SHARE * pool
+    };
     let target_tags: Vec<String> = target.tags.iter().filter(|t| evidence(t)).cloned().collect();
     if target_tags.is_empty() {
         return Neighbourhood {
