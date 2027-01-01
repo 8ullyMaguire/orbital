@@ -131,10 +131,10 @@ pub fn default_year(now: DateTime<Utc>) -> i32 {
     year_of(now)
 }
 
-/// Borda points for one placement on one ballot: last place scores 1, top of a ten scores 10.
-pub fn borda_points(position_1based: usize, ballot_len: usize) -> i64 {
-    ballot_len as i64 + 1 - position_1based as i64
-}
+// The Borda score (last place 1, top of a ten 10) is computed in SQL — `store::award_ranking`:
+// `sum(array_length(ranking, 1) + 1 - u.pos)` — so there is ONE implementation of the rule and the
+// tally test pins the numbers. A second copy here would be a second definition of the same word,
+// free to drift.
 
 /// Checks an ordered slug list against the category's eligible slugs. Ordered and total: the first
 /// refusal is returned so the page can say what to fix.
@@ -201,15 +201,6 @@ mod tests {
             ranked_on: 2,
             rank: 0,
         }
-    }
-
-    #[test]
-    fn borda_points_give_the_last_ranked_candidate_a_point() {
-        assert_eq!(borda_points(1, 3), 3);
-        assert_eq!(borda_points(2, 3), 2);
-        assert_eq!(borda_points(3, 3), 1);
-        assert_eq!(borda_points(1, 10), 10);
-        assert_eq!(borda_points(10, 10), 1);
     }
 
     #[test]
