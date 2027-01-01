@@ -370,3 +370,11 @@ vertical (migration 0014). Then `orbital catalogue` (entities) and `orbital hand
 ## Licence
 
 MIT.
+
+### Follower counts (D68)
+
+`orbital followers --platform bluesky --limit 2000` (and `--platform youtube`) measures the
+creators whose platform publishes an audience number: Bluesky's public AppView and YouTube's channel
+About tab. X, Instagram, TikTok, OnlyFans and Twitch have no anonymous count, so they stay NULL — no
+guesses, no zeros. `/search` takes `cat=` and `min=` (the follower floor), `/api/v1/search` takes
+`cat` and `min_followers`; the member card prints the count when one is known.

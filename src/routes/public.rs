@@ -854,6 +854,12 @@ pub struct SearchQuery {
     pub q: String,
     #[serde(default, deserialize_with = "super::apiv1::adult_flag")]
     pub adult: bool,
+    /// D68: the follower floor a reader can pick (0 = any).
+    #[serde(default)]
+    pub min: Option<i64>,
+    /// D67: narrow to one category.
+    #[serde(default)]
+    pub cat: Option<String>,
 }
 
 pub async fn search(
@@ -876,10 +882,12 @@ pub async fn search(
         }
     }
     let q_encoded = crate::render::urlencode(&query);
-    let (members, mut tags) = if query.is_empty() {
+    let cat = q.cat.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
+    let min = q.min.filter(|n| *n > 0);
+    let (members, mut tags) = if query.is_empty() && cat.is_none() && min.is_none() {
         (Vec::new(), Vec::new())
     } else {
-        store::search(&st.pool, &query, q.adult).await?
+        store::search_filtered(&st.pool, &query, q.adult, min, cat.as_deref()).await?
     };
     if members.is_empty() && !query.is_empty() && social.is_none() {
         // A clue, not a person: a recording failure must never break a read.
@@ -931,6 +939,17 @@ pub async fn search(
         entities,
         tags: tag_rows,
         quick,
+        cat: cat.unwrap_or_default(),
+        min: min.unwrap_or(0),
+        categories: verticals.iter().map(|v| (v.slug.clone(), v.label.clone())).collect(),
+        follower_choices: vec![
+            (0, "Any followers".to_string()),
+            (1_000, "1k+ followers".to_string()),
+            (2_000, "2k+ followers".to_string()),
+            (10_000, "10k+ followers".to_string()),
+            (50_000, "50k+ followers".to_string()),
+            (100_000, "100k+ followers".to_string()),
+        ],
     }
     .into_response())
 }
@@ -1327,6 +1346,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             last_active_at: chrono::Utc::now(),
             role: "primary".into(),
+            followers: None,
             visitors: 0,
             visitors_7d: 0,
             visitors_prev: 0,

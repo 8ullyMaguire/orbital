@@ -549,7 +549,8 @@ async fn the_router_registers_every_handlers_path(pool: PgPool) {
     let res = call(&app, get("/api/verticals")).await;
     assert_eq!(res.status, StatusCode::OK);
     let verticals = res.json()["verticals"].as_array().unwrap().len();
-    assert_eq!(verticals, 9, "nine SFW starter verticals, got {verticals}");
+    // Ten since migration 0014 added `social` (D67); every one of them is an SFW vertical.
+    assert_eq!(verticals, 10, "ten SFW starter verticals, got {verticals}");
     let _ = routes::public::router;
 }
 

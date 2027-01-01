@@ -2267,3 +2267,35 @@ Wikidata is traceable.
 rate-limit scramble for data Wikidata already encodes. Names without handles: the handle is the
 identity — a person with no profile link is a name the site cannot check. Filing feed-native
 creators under YouTubers: a label that is wrong on every profile it touches.
+
+## D68 — Follower counts, measured only where a platform publishes one (2027-01-01)
+
+**Problem.** A reader wants "creators in this category above 2k followers" and the site has no
+audience number anywhere: 62,317 members, 155,842 handles, zero measurements.
+
+**Decision.** Three pieces. (1) `entities.followers/followers_platform/followers_at/
+followers_tried_at` (migration 0015) for the filter, plus `follower_snapshots` for the history — a
+trend needs no read-path change later. (2) `src/followers.rs` reads only sources that answer with
+no account: **Bluesky** (public AppView `getProfile` → `followersCount`) and **YouTube** (the channel
+About tab through InnerTube `browse` with browseId = channel id, params = about; response
+`subscriberCountText.simpleText` → `parse_count`). A platform with no anonymous count (X, Instagram,
+TikTok, OnlyFans, Twitch without a client id) is never guessed and never written as zero: no row =
+not measurable. `orbital followers --platform bluesky|youtube --limit N` walks the queue (concurrency
+6), records a snapshot + the latest count, and marks an unmeasurable attempt so it is not retried
+for seven days; the entity's last real count is left alone. YouTube ids are read from `links.url`,
+not `entity_handles`, because the index lowercases for matching and channel ids are case-sensitive.
+(3) `store::search_filtered(pool, q, nsfw, min_followers, category)` — the one search query gains
+two EXISTS clauses on the member's subject entity, so a floor and a category compose with the text
+query; `search()` delegates with no filters. `/search` shows two selects (`cat`, `min`) and the
+member card prints the count; `/api/v1/search` takes `min_followers` and `cat`.
+
+**Rejected.** One number fetched from any link (would invent a value for X/Instagram). Scraping the
+YouTube HTML (consent wall, then Google's "Visit source" block from both hosts; the InnerTube call
+is what the site itself makes). A `0` for "unknown" (it would pass a `>= 0` filter as if measured).
+A separate `followers` table joined into search (an index on `entities.followers` plus two EXISTS
+clauses is one query the planner already handles). Following on the site itself (a different
+feature — this is the creator's audience elsewhere, the only thing that is measurable).
+
+**Costs.** Coverage is what the two sources reach: 1,069 Bluesky handles now measurable in minutes;
+8,107 YouTube channels when the queue reaches them; the rest is honestly blank. A follower count is
+not a quality signal (that stays banned from the awards, D64); it is a filter on the directory.

@@ -107,6 +107,8 @@ pub struct MemberCard {
     pub is_new: bool,
     pub verified: bool,
     pub role: String,
+    /// "1.2k followers" when the member's subject entity has a measured count (D68), else empty.
+    pub followers: String,
     pub stat: String,
     pub stat_value: String,
     pub stat_label: String,
@@ -199,6 +201,10 @@ pub fn member_card(
         is_new: is_new(m.created_at, now),
         verified: false,
         role: m.role.clone(),
+        followers: m
+            .followers
+            .map(|n| format!("{} followers", fmt_count(n as i64)))
+            .unwrap_or_default(),
         stat,
         stat_value: value,
         stat_label: label,
@@ -450,6 +456,11 @@ pub struct SearchTemplate {
     pub entities: Vec<EntityCardView>,
     pub tags: Vec<TagCount>,
     pub quick: Vec<(String, String)>,
+    /// D68/D67 filters: the category and the follower floor the query was narrowed by.
+    pub cat: String,
+    pub min: i64,
+    pub categories: Vec<(String, String)>,
+    pub follower_choices: Vec<(i64, String)>,
 }
 
 // ------------------------------------------------------------------ embed

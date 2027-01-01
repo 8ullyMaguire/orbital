@@ -507,6 +507,7 @@ mod tests {
             created_at: now - Duration::days(age),
             last_active_at: now - Duration::days(1),
             role: "primary".into(),
+            followers: None,
             visitors: visitors_7d,
             visitors_7d,
             visitors_prev: 0,

@@ -7,6 +7,13 @@
   <h1 class="h-sm">Search the directory</h1>
   <form class="searchrow" action="/search" method="get" role="search">
     <input type="search" name="q" value="{{ q }}" placeholder="Name, handle, tag, or a profile link" aria-label="Search" autofocus>
+    <select name="cat" aria-label="Category">
+      <option value="">All categories</option>
+      {% for c in categories %}<option value="{{ c.0 }}"{% if cat == c.0 %} selected{% endif %}>{{ c.1 }}</option>{% endfor %}
+    </select>
+    <select name="min" aria-label="Minimum followers">
+      {% for f in follower_choices %}<option value="{{ f.0 }}"{% if min == f.0 %} selected{% endif %}>{{ f.1 }}</option>{% endfor %}
+    </select>
     {% if adult %}<input type="hidden" name="adult" value="1">{% endif %}
     <button class="btn" type="submit">Search</button>
   </form>

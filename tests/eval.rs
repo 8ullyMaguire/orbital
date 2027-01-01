@@ -35,6 +35,7 @@ fn member(handle: &str, age_days: i64, clicks: i64, tags: &[&str]) -> MemberStat
         nsfw_enabled: false,
         bsky_handle: None,
         role: "member".into(),
+        followers: None,
     }
 }
 

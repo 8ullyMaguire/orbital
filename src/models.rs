@@ -75,6 +75,9 @@ pub struct MemberStat {
     pub created_at: DateTime<Utc>,
     pub last_active_at: DateTime<Utc>,
     pub role: String,
+    /// Follower count on the platform that publishes one (D68); NULL when none of theirs does.
+    #[sqlx(default)]
+    pub followers: Option<i32>,
     pub visitors: i64,
     pub visitors_7d: i64,
     /// Distinct visitors in the three weeks *before* the last seven days: the member's own trailing baseline

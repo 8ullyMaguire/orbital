@@ -100,7 +100,12 @@ fn member_stats(ctx: &str) -> String {
     COALESCE((SELECT LEAST(1.0, max(cnt)::float8 / {full})
                 FROM (SELECT count(*) AS cnt FROM tags t
                         JOIN tag_endorsements te ON te.tag_slug = t.tag_slug
-                       WHERE t.user_id = u.id GROUP BY t.tag_slug) s), 0)::float8 AS endorse
+                       WHERE t.user_id = u.id GROUP BY t.tag_slug) s), 0)::float8 AS endorse,
+    -- D68: the follower count on the platform that publishes one, read off the member's subject
+    -- entity. NULL when no platform of theirs has a public count; never a zero.
+    (SELECT e2.followers FROM entity_people ep2 JOIN entities e2 ON e2.id = ep2.entity_id
+      WHERE ep2.user_id = u.id AND ep2.role = 'subject'
+      ORDER BY e2.created_at LIMIT 1) AS followers
 "#,
         full = crate::governance::ENDORSE_FULL
     )
@@ -1023,6 +1028,20 @@ pub async fn search(
     q: &str,
     include_nsfw: bool,
 ) -> Result<(Vec<MemberStat>, Vec<(String, i64)>), AppError> {
+    search_filtered(pool, q, include_nsfw, None, None).await
+}
+
+/// The one search query, optionally narrowed by the member's subject entity: at least
+/// `min_followers` followers (D68) and/or one `category` (D67). Both filters are EXISTS clauses on
+/// the same entity, so they compose with the text query instead of replacing it, and a member with
+/// no measured followers is excluded by any threshold rather than treated as zero.
+pub async fn search_filtered(
+    pool: &PgPool,
+    q: &str,
+    include_nsfw: bool,
+    min_followers: Option<i64>,
+    category: Option<&str>,
+) -> Result<(Vec<MemberStat>, Vec<(String, i64)>), AppError> {
     let like = format!("%{}%", q.replace('%', "").replace('_', ""));
     let sql = format!(
         "SELECT u.id, u.handle, u.display_name, u.bio, u.accent, u.avatar_url, u.trust_level,
@@ -1037,6 +1056,16 @@ pub async fn search(
                               AND (l.url ILIKE $1
                                    OR regexp_replace(canonical_key(l.url), '^url:http://', 'url:https://')
                                       = (SELECT regexp_replace(canonical_key($3), '^url:http://', 'url:https://')))))
+            AND ($4::bigint IS NULL OR EXISTS (
+                    SELECT 1 FROM entity_people ep JOIN entities e ON e.id = ep.entity_id
+                     WHERE ep.user_id = u.id AND ep.role = 'subject'
+                       AND e.hidden = false AND e.merged_into IS NULL
+                       AND e.followers >= $4))
+            AND ($5::text IS NULL OR EXISTS (
+                    SELECT 1 FROM entity_people ep JOIN entities e ON e.id = ep.entity_id
+                     WHERE ep.user_id = u.id AND ep.role = 'subject'
+                       AND e.hidden = false AND e.merged_into IS NULL
+                       AND e.category_slug = $5))
           ORDER BY u.handle
           LIMIT 60",
         member_stats("NULL::text")
@@ -1045,6 +1074,8 @@ pub async fn search(
         .bind(&like)
         .bind(include_nsfw)
         .bind(q)
+        .bind(min_followers)
+        .bind(category)
         .fetch_all(pool)
         .await?;
 
@@ -2329,4 +2360,89 @@ pub async fn put_entity_handles(pool: &PgPool, rows: &[(Uuid, String, String)]) 
         inserted += qb.build().execute(pool).await.map_err(AppError::from)?.rows_affected() as i64;
     }
     Ok(inserted)
+}
+
+// ---- follower counts (D68) ------------------------------------------------------------------
+
+/// The bluesky work list: (entity, handle) from the handle index.
+pub async fn follower_targets_bluesky(
+    pool: &PgPool,
+    limit: i64,
+) -> Result<Vec<(Uuid, String)>, AppError> {
+    sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT DISTINCT ON (e.id) e.id, h.handle
+           FROM entity_handles h JOIN entities e ON e.id = h.entity_id
+          WHERE h.platform = 'bluesky' AND e.hidden = false AND e.merged_into IS NULL
+            AND (e.followers_tried_at IS NULL OR e.followers_tried_at < now() - interval '7 days')
+          ORDER BY e.id, e.followers_tried_at NULLS FIRST
+          LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(AppError::from)
+}
+
+/// The YouTube work list: (entity, channel URL). The URL is read rather than the handle index
+/// because channel ids are case-sensitive and the index lowercases everything for matching.
+pub async fn follower_targets_youtube(
+    pool: &PgPool,
+    limit: i64,
+) -> Result<Vec<(Uuid, String)>, AppError> {
+    sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT DISTINCT ON (e.id) e.id, l.url
+           FROM entities e
+           JOIN entity_people ep ON ep.entity_id = e.id AND ep.role = 'subject'
+           JOIN links l ON l.user_id = ep.user_id AND l.hidden = false
+          WHERE l.url ILIKE '%youtube.com/channel/%'
+            AND e.hidden = false AND e.merged_into IS NULL
+            AND (e.followers_tried_at IS NULL OR e.followers_tried_at < now() - interval '7 days')
+          ORDER BY e.id, e.followers_tried_at NULLS FIRST
+          LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(AppError::from)
+}
+
+/// Record a measurement: a snapshot for the history and the latest count for the filter.
+pub async fn record_followers(
+    pool: &PgPool,
+    entity_id: Uuid,
+    platform: &str,
+    followers: i64,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "INSERT INTO follower_snapshots (entity_id, platform, followers) VALUES ($1, $2, $3)",
+    )
+    .bind(entity_id)
+    .bind(platform)
+    .bind(followers as i32)
+    .execute(pool)
+    .await
+    .map_err(AppError::from)?;
+    sqlx::query(
+        "UPDATE entities
+            SET followers = $2, followers_platform = $3, followers_at = now(), followers_tried_at = now()
+          WHERE id = $1",
+    )
+    .bind(entity_id)
+    .bind(followers as i32)
+    .bind(platform)
+    .execute(pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(())
+}
+
+/// The attempt that measured nothing (no public count, channel gone, blocked): the entity leaves the
+/// queue for a week and its last real count — if any — is left exactly as it was.
+pub async fn mark_followers_tried(pool: &PgPool, entity_id: Uuid) -> Result<(), AppError> {
+    sqlx::query("UPDATE entities SET followers_tried_at = now() WHERE id = $1")
+        .bind(entity_id)
+        .execute(pool)
+        .await
+        .map_err(AppError::from)?;
+    Ok(())
 }

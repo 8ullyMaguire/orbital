@@ -1245,3 +1245,13 @@ contribution in 30 days; `ORBITAL_GATE_TELEMETRY_VIEW` overrides it. This is an 
 `polaris-authz` capability, not a trust check in the handler. The `/app` "Wanted" tab shows the same
 queue and links each row to the contribute form prefilled with that URL; `orbital doctor` prints the
 count and the top URL.
+
+## 5e. Follower counts (D68)
+
+`entities.followers` is the latest measured count on `followers_platform`; `follower_snapshots` keeps
+every observation. Only platforms that publish a count anonymously are measured — Bluesky and
+YouTube today (`src/followers.rs`); everything else is NULL, never zero. `orbital followers
+--platform <bluesky|youtube> --limit N` walks the queue (7-day retry), concurrency 6.
+`/search?q=&cat=<category>&min=<followers>` and `/api/v1/search` narrow on the member's subject
+entity; the card prints the count when it exists. A follower count is a directory filter, not an
+award signal (D64).

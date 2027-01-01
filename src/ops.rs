@@ -1005,3 +1005,65 @@ pub async fn backfill_entity_handles(
     let inserted = crate::store::put_entity_handles(pool, &rows).await? as usize;
     Ok((total, parsed, inserted))
 }
+
+/// Measure follower counts for the queue of one platform (D68). Sources that publish a count
+/// anonymously: `bluesky` (public AppView) and `youtube` (the channel's About tab via InnerTube).
+/// Returns (measured, unavailable). Concurrency is modest on purpose — this walks other people's
+/// servers and a night's 1000 is plenty.
+pub async fn refresh_followers(
+    pool: &PgPool,
+    platform: &str,
+    limit: i64,
+) -> anyhow::Result<(usize, usize)> {
+    const CONCURRENCY: usize = 6;
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent(concat!("orbital-followers/", env!("CARGO_PKG_VERSION")))
+        .build()?;
+    let targets: Vec<(Uuid, String)> = match platform {
+        "bluesky" => store::follower_targets_bluesky(pool, limit).await?,
+        "youtube" => store::follower_targets_youtube(pool, limit)
+            .await?
+            .into_iter()
+            .filter_map(|(id, url)| crate::followers::youtube_channel_id(&url).map(|ch| (id, ch)))
+            .collect(),
+        other => anyhow::bail!(
+            "unknown platform {other:?}: the anonymous sources are bluesky and youtube"
+        ),
+    };
+    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(CONCURRENCY));
+    let mut set = tokio::task::JoinSet::new();
+    for (entity_id, key) in targets {
+        let http = http.clone();
+        let pool = pool.clone();
+        let slots = slots.clone();
+        let platform = platform.to_string();
+        set.spawn(async move {
+            let _slot = slots.acquire_owned().await.expect("the semaphore is never closed");
+            let measured = match platform.as_str() {
+                "bluesky" => crate::followers::bluesky(&http, &key).await,
+                _ => crate::followers::youtube(&http, &key).await,
+            };
+            match measured {
+                Some(n) => {
+                    let _ = store::record_followers(&pool, entity_id, &platform, n).await;
+                    true
+                }
+                None => {
+                    let _ = store::mark_followers_tried(&pool, entity_id).await;
+                    false
+                }
+            }
+        });
+    }
+    let mut measured = 0;
+    let mut unavailable = 0;
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(true) => measured += 1,
+            Ok(false) => unavailable += 1,
+            Err(_) => unavailable += 1,
+        }
+    }
+    Ok((measured, unavailable))
+}

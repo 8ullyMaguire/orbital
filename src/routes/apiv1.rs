@@ -196,6 +196,12 @@ pub struct SearchQuery {
     /// Adult profiles are opt-in. The filter belongs to the one query, not to a post-query retain.
     #[serde(default, deserialize_with = "adult_flag")]
     pub adult: bool,
+    /// D68: minimum followers on the creator's subject entity.
+    #[serde(default)]
+    pub min_followers: Option<i64>,
+    /// D67: one category slug.
+    #[serde(default)]
+    pub cat: Option<String>,
 }
 
 /// `GET /api/v1/search?q=&limit=` — the same query the HTML page runs, in a shape a client can use.
@@ -220,7 +226,9 @@ async fn search(
             json!({ "q": "", "total": 0, "members": [], "tags": [] }),
         ));
     }
-    let (members, tags) = store::search(&st.pool, &term, q.adult).await?;
+    let cat = q.cat.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    let (members, tags) =
+        store::search_filtered(&st.pool, &term, q.adult, q.min_followers, cat).await?;
     if members.is_empty() {
         let _ = store::record_search_gap(&st.pool, &term).await;
     }
