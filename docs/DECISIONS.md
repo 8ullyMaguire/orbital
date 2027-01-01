@@ -2405,6 +2405,13 @@ per-session distinct counts, the oldest hit per session for attention — `DISTI
 **Measured.** Markiplier-shaped search with the lateral SQL + live indexes: 455 ms including the
 statistics (was ~3.5 s); the ILIKE part alone was 361 ms before the bio index.
 
+**Measured live after D72 + D73 (same host, load average ~19):** `/api/v1/search?q=zzzznotfound`
+3.7 s → 0.19 s; `/api/v1/search?q=markiplier` 4.6 s → 0.26 s; `/feed.xml` 5–10 s → 0.07 s;
+`/search?q=markiplier` 5.0 s → 1.0 s; `/v/gaming` 0.26 s. Still slow, and named rather than
+hidden: `/` 8 s, `/@markiplier` 7 s (27 small queries in sequence — pages that fan out over several
+surfaces), and `/search?...&order=followers` 6 s (the ORDER BY reads the follower subselect for
+every candidate row before sorting — an entity join would fix it).
+
 **Rejected.** Caching the stats in a materialised view (another thing to invalidate; the per-row
 form is cheap enough). Dropping the stats from lists (the cards are built on them).
 
