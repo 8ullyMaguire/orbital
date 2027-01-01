@@ -378,3 +378,10 @@ creators whose platform publishes an audience number: Bluesky's public AppView a
 About tab. X, Instagram, TikTok, OnlyFans and Twitch have no anonymous count, so they stay NULL — no
 guesses, no zeros. `/search` takes `cat=` and `min=` (the follower floor), `/api/v1/search` takes
 `cat` and `min_followers`; the member card prints the count when one is known.
+
+### Rank, order, @handle (D69)
+
+A creator with a measured count shows "top 5% in youtube" beside it (top-percent inside the
+category's measured list; nothing is shown under 20 measured creators). `/search` takes
+`order=followers` (biggest first; default A–Z) and a bare `@handle` resolves to the member page when
+exactly one member owns the name. The page also says how many creators have a count at all.

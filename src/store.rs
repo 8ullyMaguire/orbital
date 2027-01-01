@@ -105,7 +105,10 @@ fn member_stats(ctx: &str) -> String {
     -- entity. NULL when no platform of theirs has a public count; never a zero.
     (SELECT e2.followers FROM entity_people ep2 JOIN entities e2 ON e2.id = ep2.entity_id
       WHERE ep2.user_id = u.id AND ep2.role = 'subject'
-      ORDER BY e2.created_at LIMIT 1) AS followers
+      ORDER BY e2.created_at LIMIT 1) AS followers,
+    (SELECT e2.category_slug FROM entity_people ep2 JOIN entities e2 ON e2.id = ep2.entity_id
+      WHERE ep2.user_id = u.id AND ep2.role = 'subject'
+      ORDER BY e2.created_at LIMIT 1) AS followers_category
 "#,
         full = crate::governance::ENDORSE_FULL
     )
@@ -1028,7 +1031,19 @@ pub async fn search(
     q: &str,
     include_nsfw: bool,
 ) -> Result<(Vec<MemberStat>, Vec<(String, i64)>), AppError> {
-    search_filtered(pool, q, include_nsfw, None, None).await
+    search_filtered(pool, q, include_nsfw, SearchOpts::default()).await
+}
+
+/// What a reader narrowed the search by (D67/D68/D69). Every field is optional; the zero value is
+/// the plain query by text.
+#[derive(Debug, Clone, Default)]
+pub struct SearchOpts<'a> {
+    /// At least this many followers on the subject entity (D68).
+    pub min_followers: Option<i64>,
+    /// One category slug (D67).
+    pub category: Option<&'a str>,
+    /// "followers" orders by follower count first (D69); anything else is A–Z.
+    pub order: Option<&'a str>,
 }
 
 /// The one search query, optionally narrowed by the member's subject entity: at least
@@ -1039,10 +1054,16 @@ pub async fn search_filtered(
     pool: &PgPool,
     q: &str,
     include_nsfw: bool,
-    min_followers: Option<i64>,
-    category: Option<&str>,
+    opts: SearchOpts<'_>,
 ) -> Result<(Vec<MemberStat>, Vec<(String, i64)>), AppError> {
     let like = format!("%{}%", q.replace('%', "").replace('_', ""));
+    // The ORDER BY is chosen from a fixed pair of strings, never from the request: "followers"
+    // orders by the measured count (the alias from member_stats), everything else is A–Z.
+    let order_by = if opts.order == Some("followers") {
+        "ORDER BY followers DESC NULLS LAST, u.handle"
+    } else {
+        "ORDER BY u.handle"
+    };
     let sql = format!(
         "SELECT u.id, u.handle, u.display_name, u.bio, u.accent, u.avatar_url, u.trust_level,
                 u.bsky_handle, u.nsfw_enabled, u.created_at, u.last_active_at, 'primary'::text AS role, {}
@@ -1066,7 +1087,7 @@ pub async fn search_filtered(
                      WHERE ep.user_id = u.id AND ep.role = 'subject'
                        AND e.hidden = false AND e.merged_into IS NULL
                        AND e.category_slug = $5))
-          ORDER BY u.handle
+          {order_by}
           LIMIT 60",
         member_stats("NULL::text")
     );
@@ -1074,8 +1095,8 @@ pub async fn search_filtered(
         .bind(&like)
         .bind(include_nsfw)
         .bind(q)
-        .bind(min_followers)
-        .bind(category)
+        .bind(opts.min_followers)
+        .bind(opts.category)
         .fetch_all(pool)
         .await?;
 
@@ -2445,4 +2466,94 @@ pub async fn mark_followers_tried(pool: &PgPool, entity_id: Uuid) -> Result<(), 
         .await
         .map_err(AppError::from)?;
     Ok(())
+}
+
+/// The smallest measured cohort a "top N% in <category>" badge may be printed over (D69). Ten
+/// people have a top 10% too; it says nothing, so under this the badge is simply absent.
+pub const RANK_COHORT: i64 = 20;
+
+/// Fill `followers_pct` on the rows that carry a follower count: the member's position in the
+/// category's measured list, expressed as a top-percent (1..=100) — position 1 of 100 is "top 1%",
+/// position 2 "top 2%". Ties share the better position because the count of strictly greater values
+/// is what is read; a cohort under RANK_COHORT is left unlabelled. One query for every category the
+/// page mentions, never one per row.
+pub async fn attach_follower_ranks(
+    pool: &PgPool,
+    rows: &mut [MemberStat],
+) -> Result<(), AppError> {
+    let mut cats: Vec<String> = rows
+        .iter()
+        .filter(|m| m.followers.is_some())
+        .filter_map(|m| m.followers_category.clone())
+        .collect();
+    cats.sort();
+    cats.dedup();
+    if cats.is_empty() {
+        return Ok(());
+    }
+    let list: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT category_slug, followers
+           FROM entities
+          WHERE followers IS NOT NULL AND hidden = false AND merged_into IS NULL
+            AND category_slug = ANY($1)
+          ORDER BY category_slug, followers DESC",
+    )
+    .bind(&cats)
+    .fetch_all(pool)
+    .await?;
+    let mut by_cat: std::collections::HashMap<&str, Vec<i32>> = std::collections::HashMap::new();
+    for (slug, followers) in &list {
+        by_cat.entry(slug.as_str()).or_default().push(*followers);
+    }
+    for m in rows.iter_mut() {
+        let (Some(followers), Some(category)) = (m.followers, m.followers_category.as_deref())
+        else {
+            continue;
+        };
+        let Some(list) = by_cat.get(category) else {
+            continue;
+        };
+        let n = list.len() as i64;
+        if n < RANK_COHORT {
+            continue;
+        }
+        // The list is descending, so the values strictly greater sit before this one.
+        let greater = list.partition_point(|f| *f > followers) as i64;
+        let pct = ((greater + 1) * 100 + n - 1) / n; // ceil: position over n as a percent
+        m.followers_pct = Some(pct.clamp(1, 100) as i32);
+    }
+    Ok(())
+}
+
+/// The member who owns a bare handle, when exactly one does (D69: typing `@handle` into the search
+/// box is the same idea as pasting a link). An ambiguous handle — two people on different platforms,
+/// or one name on an entity nobody claims — answers None and stays an ordinary search.
+pub async fn handle_owner(pool: &PgPool, handle: &str) -> Result<Option<String>, AppError> {
+    let owners: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT u.handle
+           FROM entity_handles h
+           JOIN entity_people ep ON ep.entity_id = h.entity_id AND ep.role = 'subject'
+           JOIN users u ON u.id = ep.user_id AND u.hidden = false
+          WHERE h.handle = $1
+          LIMIT 5",
+    )
+    .bind(handle)
+    .fetch_all(pool)
+    .await?;
+    if owners.len() == 1 {
+        Ok(owners.into_iter().next())
+    } else {
+        Ok(None)
+    }
+}
+
+/// How many creators have a measured follower count at all — the honesty line on the search page.
+pub async fn followers_known(pool: &PgPool) -> Result<i64, AppError> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM entities
+          WHERE followers IS NOT NULL AND hidden = false AND merged_into IS NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(AppError::from)
 }

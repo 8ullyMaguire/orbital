@@ -49,6 +49,9 @@
     {% endif %}
 
     <div class="pstats">
+      {% if !p.stat_followers.is_empty() %}
+      <div><b>{{ p.stat_followers }}</b><span>followers{% if !p.rank_badge.is_empty() %} · <span class="badge rank">{{ p.rank_badge }}</span>{% endif %}</span></div>
+      {% endif %}
       <div><b>{{ p.stat_visitors }}</b><span>distinct visitors</span></div>
       <div><b>{{ p.stat_clicks }}</b><span>outbound clicks</span></div>
       <div><b>{{ p.stat_7d }}</b><span>last 7 days</span></div>

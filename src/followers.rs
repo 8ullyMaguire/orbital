@@ -12,8 +12,6 @@
 //! The text parse is the part worth testing: the platforms hand over strings like "1.2M
 //! subscribers", "1,234 followers", "12.3 thousand".
 
-use std::time::Duration;
-
 /// A count as the platforms print it: "1,234", "12.3K", "208 thousand", "1.5M subscribers".
 pub fn parse_count(raw: &str) -> Option<i64> {
     let text = raw.trim().to_lowercase();
@@ -59,14 +57,6 @@ pub fn youtube_channel_id(url: &str) -> Option<String> {
         }
     }
     None
-}
-
-fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent(concat!("orbital-followers/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .expect("http client")
 }
 
 /// Bluesky's public AppView: no key, no login. `GET /xrpc/app.bsky.actor.getProfile?actor=<handle>`.

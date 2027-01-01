@@ -27,6 +27,8 @@ fn member(handle: &str, clicks: i64, attention: f64) -> MemberStat {
         last_active_at: now,
         role: "member".into(),
         followers: None,
+        followers_category: None,
+        followers_pct: None,
         visitors: clicks,
         visitors_7d: clicks,
         visitors_prev: 0,

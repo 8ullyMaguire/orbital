@@ -109,6 +109,8 @@ pub struct MemberCard {
     pub role: String,
     /// "1.2k followers" when the member's subject entity has a measured count (D68), else empty.
     pub followers: String,
+    /// "top 5% in youtube" when the count sits that high in its category's measured list (D69).
+    pub rank_badge: String,
     pub stat: String,
     pub stat_value: String,
     pub stat_label: String,
@@ -205,6 +207,10 @@ pub fn member_card(
             .followers
             .map(|n| format!("{} followers", fmt_count(n as i64)))
             .unwrap_or_default(),
+        rank_badge: match (m.followers_pct, m.followers_category.as_deref()) {
+            (Some(p), Some(c)) if m.followers.is_some() => format!("top {p}% in {c}"),
+            _ => String::new(),
+        },
         stat,
         stat_value: value,
         stat_label: label,
@@ -418,6 +424,10 @@ pub struct ProfileView {
     pub stat_clicks: String,
     pub stat_7d: String,
     pub stat_joined: String,
+    /// "1.2k" when the profile's subject entity has a measured follower count (D68), else empty.
+    pub stat_followers: String,
+    /// "top 5% in youtube" (D69), else empty.
+    pub rank_badge: String,
     pub is_self: bool,
     pub nsfw: bool,
     pub jsonld: String,
@@ -456,11 +466,14 @@ pub struct SearchTemplate {
     pub entities: Vec<EntityCardView>,
     pub tags: Vec<TagCount>,
     pub quick: Vec<(String, String)>,
-    /// D68/D67 filters: the category and the follower floor the query was narrowed by.
+    /// D68/D67/D69 filters: the category, the follower floor and the order the query was run with.
     pub cat: String,
     pub min: i64,
+    pub order: String,
     pub categories: Vec<(String, String)>,
     pub follower_choices: Vec<(i64, String)>,
+    /// How many creators have a follower count at all, for the line that says what is not known.
+    pub followers_known: i64,
 }
 
 // ------------------------------------------------------------------ embed

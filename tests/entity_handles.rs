@@ -130,6 +130,17 @@ async fn a_pasted_profile_link_lands_on_the_person_page(pool: PgPool) {
         assert_eq!(location.as_deref(), Some("/@sasha"), "{link}");
     }
 
+    // D69: a bare @handle is the same idea as a pasted link.
+    for link in ["/search?q=%40sashagrey", "/search?q=@sashagrey"] {
+        let (status, _, location) = get(&app, link).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{link}");
+        assert_eq!(location.as_deref(), Some("/@sasha"), "{link}");
+    }
+    // An unknown @handle is an ordinary search.
+    let (status, _, location) = get(&app, "/search?q=%40nobody-here").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(location, None);
+
     // A link to a post, not a person, stays a search.
     let (status, body, location) = get(&app, "/search?q=https%3A%2F%2Fwww.instagram.com%2Fp%2Fabc").await;
     assert_eq!(status, StatusCode::OK);

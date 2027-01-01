@@ -14,9 +14,16 @@
     <select name="min" aria-label="Minimum followers">
       {% for f in follower_choices %}<option value="{{ f.0 }}"{% if min == f.0 %} selected{% endif %}>{{ f.1 }}</option>{% endfor %}
     </select>
+    <select name="order" aria-label="Order">
+      <option value=""{% if order != "followers" %} selected{% endif %}>A–Z</option>
+      <option value="followers"{% if order == "followers" %} selected{% endif %}>Most followers</option>
+    </select>
     {% if adult %}<input type="hidden" name="adult" value="1">{% endif %}
     <button class="btn" type="submit">Search</button>
   </form>
+  {% if followers_known > 0 %}
+  <p class="muted sm">Follower counts are measured on Bluesky and YouTube only — {{ followers_known }} creators have one.</p>
+  {% endif %}
 
   {% if !q.is_empty() %}
     <p class="muted sm">{{ members.len() }} {% if members.len() == 1 %}person{% else %}people{% endif %} match “{{ q }}”.</p>

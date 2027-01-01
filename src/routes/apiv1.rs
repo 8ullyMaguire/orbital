@@ -202,6 +202,9 @@ pub struct SearchQuery {
     /// D67: one category slug.
     #[serde(default)]
     pub cat: Option<String>,
+    /// D69: "followers" orders by follower count first.
+    #[serde(default)]
+    pub order: Option<String>,
 }
 
 /// `GET /api/v1/search?q=&limit=` — the same query the HTML page runs, in a shape a client can use.
@@ -227,8 +230,19 @@ async fn search(
         ));
     }
     let cat = q.cat.as_deref().map(str::trim).filter(|c| !c.is_empty());
-    let (members, tags) =
-        store::search_filtered(&st.pool, &term, q.adult, q.min_followers, cat).await?;
+    let order = q.order.as_deref().filter(|o| *o == "followers");
+    let (mut members, tags) = store::search_filtered(
+        &st.pool,
+        &term,
+        q.adult,
+        store::SearchOpts {
+            min_followers: q.min_followers,
+            category: cat,
+            order,
+        },
+    )
+    .await?;
+    store::attach_follower_ranks(&st.pool, &mut members).await?;
     if members.is_empty() {
         let _ = store::record_search_gap(&st.pool, &term).await;
     }

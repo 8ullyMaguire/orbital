@@ -2299,3 +2299,31 @@ feature — this is the creator's audience elsewhere, the only thing that is mea
 **Costs.** Coverage is what the two sources reach: 1,069 Bluesky handles now measurable in minutes;
 8,107 YouTube channels when the queue reaches them; the rest is honestly blank. A follower count is
 not a quality signal (that stays banned from the awards, D64); it is a filter on the directory.
+
+## D69 — The rank badge, the order, and the bare handle (2027-01-01)
+
+**Problem.** With follower counts stored (D68) a reader still cannot see where a creator stands in
+their category, cannot sort by audience, and still has to paste a full profile URL to find someone.
+
+**Decision.** Four small pieces on top of D68. (1) `store::attach_follower_ranks` fills
+`MemberStat.followers_pct` — the member's position in its category's measured list as a top-percent
+(1..=100, ties share the better position), computed from ONE query per page over the category's
+measured rows, and left empty when the cohort is under `RANK_COHORT` = 20 so "top 5%" is never said
+about ten people. `MemberCard.rank_badge` renders "top 5% in youtube"; the profile page's stats get
+the same badge. (2) `store::search_filtered` takes `SearchOpts { min_followers, category, order }`:
+`order=followers` puts the biggest count first (ORDER BY chosen from a fixed pair of strings, never
+from the request); the default stays A–Z, and `/search` has a `order` select. (3) A bare `@handle`
+in the search box resolves through `store::handle_owner` — only when exactly one member owns that
+handle on the index — to `/@member`; an ambiguous or unknown handle stays an ordinary search.
+(4) `/search` prints the honesty line: "Follower counts are measured on Bluesky and YouTube only —
+N creators have one." (followers_known).
+
+**Rejected.** A stored percentile column (it silently goes stale as others' counts change; a read-time
+query over a few thousand measured rows is cheap). A badge for any cohort size (a "top 10%" of ten is
+a sentence about nothing). Sorting by followers as the default (a directory's default order is the
+one that does not flatter anyone; the reader opts in). Treating an unknown handle as a miss with a
+"nobody matches that" answer (it is a normal search — it may be a name).
+
+**Costs.** The badge is recomputed per page (one category query); it says "top N%", never "rank N" —
+with ties the exact position is not a single number. `@handle` resolution reaches entities only via
+`entity_handles`, so a member with no indexed handle is found by text as before.

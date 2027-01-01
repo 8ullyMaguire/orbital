@@ -621,6 +621,8 @@ pub async fn profile(
     let stat = store::member_stat(&st.pool, owner.id, ctx_vertical.as_deref())
         .await?
         .ok_or(PageError(AppError::NotFound))?;
+    let mut stat = stat;
+    store::attach_follower_ranks(&st.pool, std::slice::from_mut(&mut stat)).await?;
 
     let badges: Vec<Badge> = pairs
         .iter()
@@ -775,6 +777,14 @@ pub async fn profile(
         stat_clicks: fmt_count(stat.clicks),
         stat_7d: fmt_count(stat.visitors_7d),
         stat_joined: month_year(owner.created_at),
+        stat_followers: stat
+            .followers
+            .map(|n| fmt_count(n as i64))
+            .unwrap_or_default(),
+        rank_badge: match (stat.followers_pct, stat.followers_category.as_deref()) {
+            (Some(p), Some(c)) if stat.followers.is_some() => format!("top {p}% in {c}"),
+            _ => String::new(),
+        },
         is_self,
         nsfw: false,
         jsonld,
@@ -860,6 +870,9 @@ pub struct SearchQuery {
     /// D67: narrow to one category.
     #[serde(default)]
     pub cat: Option<String>,
+    /// D69: "followers" orders by follower count first; anything else is A–Z.
+    #[serde(default)]
+    pub order: Option<String>,
 }
 
 pub async fn search(
@@ -881,14 +894,34 @@ pub async fn search(
             }
         }
     }
+    // A bare @handle is the same idea as a pasted link (D69): one owner on one platform is a person.
+    if let Some(handle) = query.strip_prefix('@').map(str::trim).filter(|h| !h.is_empty()) {
+        if let Some(owner) = store::handle_owner(&st.pool, &handle.to_lowercase()).await? {
+            return Ok(Redirect::to(&format!("/@{owner}")).into_response());
+        }
+    }
     let q_encoded = crate::render::urlencode(&query);
     let cat = q.cat.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
     let min = q.min.filter(|n| *n > 0);
-    let (members, mut tags) = if query.is_empty() && cat.is_none() && min.is_none() {
+    let order = q.order.as_deref().filter(|o| *o == "followers").map(str::to_string);
+    let (mut members, mut tags) = if query.is_empty() && cat.is_none() && min.is_none() {
         (Vec::new(), Vec::new())
     } else {
-        store::search_filtered(&st.pool, &query, q.adult, min, cat.as_deref()).await?
+        store::search_filtered(
+            &st.pool,
+            &query,
+            q.adult,
+            store::SearchOpts {
+                min_followers: min,
+                category: cat.as_deref(),
+                order: order.as_deref(),
+            },
+        )
+        .await?
     };
+    // D69: the rank badge, one query per category on the page.
+    store::attach_follower_ranks(&st.pool, &mut members).await?;
+    let followers_known = store::followers_known(&st.pool).await?;
     if members.is_empty() && !query.is_empty() && social.is_none() {
         // A clue, not a person: a recording failure must never break a read.
         let _ = store::record_search_gap(&st.pool, &query).await;
@@ -941,6 +974,8 @@ pub async fn search(
         quick,
         cat: cat.unwrap_or_default(),
         min: min.unwrap_or(0),
+        order: order.unwrap_or_default(),
+        followers_known,
         categories: verticals.iter().map(|v| (v.slug.clone(), v.label.clone())).collect(),
         follower_choices: vec![
             (0, "Any followers".to_string()),

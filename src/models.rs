@@ -78,6 +78,14 @@ pub struct MemberStat {
     /// Follower count on the platform that publishes one (D68); NULL when none of theirs does.
     #[sqlx(default)]
     pub followers: Option<i32>,
+    /// The category of that subject entity ("youtube", "gaming", …) — the cohort the rank badge
+    /// measures inside (D69).
+    #[sqlx(default)]
+    pub followers_category: Option<String>,
+    /// Top-percent of the follower count inside that category's measured list (1..=100); None when
+    /// there is no count or the cohort is under `store::RANK_COHORT` (D69).
+    #[sqlx(default)]
+    pub followers_pct: Option<i32>,
     pub visitors: i64,
     pub visitors_7d: i64,
     /// Distinct visitors in the three weeks *before* the last seven days: the member's own trailing baseline

@@ -1255,3 +1255,11 @@ YouTube today (`src/followers.rs`); everything else is NULL, never zero. `orbita
 `/search?q=&cat=<category>&min=<followers>` and `/api/v1/search` narrow on the member's subject
 entity; the card prints the count when it exists. A follower count is a directory filter, not an
 award signal (D64).
+
+## 5f. The rank badge, the order, the bare handle (D69)
+
+`MemberStat.followers_pct` is the member's top-percent inside its category's measured follower list
+(1..=100; cohort < `RANK_COHORT`=20 → none), rendered as "top N% in <category>" on the card and the
+profile. `/search?order=followers` sorts by count first (default A–Z); `/api/v1/search` takes
+`order` too. `@handle` in the search box lands on `/@member` when exactly one member owns that
+handle, else it is an ordinary search. `/search` names how many creators have a count at all.

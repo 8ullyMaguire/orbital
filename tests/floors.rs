@@ -25,6 +25,8 @@ fn member(handle: &str, tags: &[&str], verticals: &[&str]) -> MemberStat {
         last_active_at: now,
         role: "member".into(),
         followers: None,
+        followers_category: None,
+        followers_pct: None,
         visitors: 10,
         visitors_7d: 2,
         visitors_prev: 2,

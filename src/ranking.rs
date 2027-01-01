@@ -508,6 +508,8 @@ mod tests {
             last_active_at: now - Duration::days(1),
             role: "primary".into(),
             followers: None,
+            followers_category: None,
+            followers_pct: None,
             visitors: visitors_7d,
             visitors_7d,
             visitors_prev: 0,
