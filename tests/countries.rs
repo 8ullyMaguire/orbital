@@ -92,7 +92,7 @@ async fn the_backfill_reads_the_country_out_of_the_bio_and_never_guesses(pool: P
     assert_eq!(again, (0, 0));
 
     // The options are the countries that have members.
-    let opts = store::country_options(&pool).await.expect("options");
+    let opts = store::country_options(&pool, false).await.expect("options");
     let mut codes: Vec<String> = opts.iter().map(|(c, _)| c.clone()).collect();
     codes.sort();
     assert_eq!(codes, vec!["ES".to_string(), "US".to_string()]);
@@ -144,6 +144,38 @@ async fn a_country_and_a_region_narrow_the_same_search(pool: PgPool) {
     .await
     .expect("search");
     assert_eq!(none.0.len(), 4, "no country filter lists everybody");
+}
+
+#[sqlx::test]
+async fn an_adult_only_country_is_offered_only_to_a_reader_who_asked_for_adult(pool: PgPool) {
+    sqlx::query("INSERT INTO categories (slug, label, sort, nsfw) VALUES ('youtube', 'YouTube', 1, false) ON CONFLICT DO NOTHING")
+        .execute(&pool)
+        .await
+        .expect("category");
+    let es = member(&pool, "spainish", "Based in ES.", "youtube").await;
+    sqlx::query("INSERT INTO user_verticals (user_id, vertical_slug, role) VALUES ($1, 'nsfw', 'primary')")
+        .bind(es)
+        .execute(&pool)
+        .await
+        .expect("vertical");
+    store::backfill_countries(&pool).await.expect("backfill");
+
+    let sfw = store::country_options(&pool, false).await.expect("options");
+    assert!(sfw.is_empty(), "a country whose members are all adult-flagged is not offered by default");
+    let adult = store::country_options(&pool, true).await.expect("options");
+    assert_eq!(adult, vec![("ES".to_string(), 1)], "it is offered once adult profiles are asked for");
+
+    let app = app(pool.clone()).await;
+    let (_s, body) = get_with(&app, "/search?country=ES", None).await;
+    assert!(!body.contains("/@spainish"), "the default search hides the adult-flagged member");
+    let (_s, body) = get_with(&app, "/search?country=ES&adult=1", None).await;
+    assert!(body.contains("/@spainish"), "adult=1 lists them");
+    let (_s, body) = get_with(&app, "/search?q=&adult=1", None).await;
+    assert!(body.contains("Spain (1)"), "the select shows the country with its count for an adult reader");
+    let (_s, body) = get_with(&app, "/search?q=", None).await;
+    assert!(!body.contains("Spain (1)"), "and not for the default reader");
+    let (_s, body) = get_with(&app, "/search?q=", Some(("cf-ipcountry", "ES"))).await;
+    assert!(!body.contains("In my country"), "and a country with nothing to list gets no chip");
 }
 
 #[sqlx::test]

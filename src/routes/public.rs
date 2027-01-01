@@ -1004,7 +1004,7 @@ pub async fn search(
         .take(10)
         .map(|v| (v.slug.clone(), v.label.clone()))
         .collect();
-    let country_rows: Vec<(String, String)> = store::country_options(&st.pool)
+    let country_rows: Vec<(String, String)> = store::country_options(&st.pool, q.adult)
         .await?
         .into_iter()
         .map(|(code, n)| {
@@ -1012,6 +1012,13 @@ pub async fn search(
             (code, format!("{label} ({n})"))
         })
         .collect();
+    // The chip is only offered for a country the page would actually list: with the adult gate off
+    // a country whose members are all adult-flagged has no option, so it gets no chip either.
+    let my_country = if country_rows.iter().any(|(c, _)| *c == my_country) {
+        my_country
+    } else {
+        String::new()
+    };
 
     Ok(SearchTemplate {
         layout: layout_for(&ctx, &verticals, user.as_ref()),

@@ -2364,7 +2364,12 @@ crawl's `country` field (ISO-2), written into the bio sentence by `scripts/creat
   `/search?country=ES`, `/search?region=eu` (+ the same on `/api/v1/search`, member JSON gains
   `country`); the search page gains a Region select, a Country select (the 60 biggest, with
   counts), the visitor-country chip, and drops the unfiltered "In the catalogue" section when a
-  filter is on (search_entities knows none of those filters).
+  filter is on (search_entities knows none of those filters);
+- the option counts obey the page's own adult gate (`country_options(pool, include_nsfw)` applies
+  `SFW_PRIMARY_ONLY` like the search does) and the chip is only offered for a country the page
+  would list: a country whose creators are all adult-flagged is not offered "Spain (851)" to a
+  reader who would then see 0 — it appears once they ask for adult profiles (measured on live: all
+  851 ES creators are nsfw-primary, so the default search answers 0 and `adult=1` answers 60).
 
 **"Near me" is "my country".** Cloudflare sits in front of the origin and sets `CF-IPCountry`, so
 the page can offer `<a href="/search?country=ES">In my country (Spain)</a>` — a link the reader

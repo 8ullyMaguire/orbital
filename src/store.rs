@@ -2594,14 +2594,20 @@ pub async fn backfill_countries(pool: &PgPool) -> Result<(u64, u64), AppError> {
 }
 
 /// The countries that actually have members, with counts, biggest first (for the select).
-pub async fn country_options(pool: &PgPool) -> Result<Vec<(String, i64)>, AppError> {
-    sqlx::query_as::<_, (String, i64)>(
-        "SELECT country, count(*)::bigint AS n
-           FROM users
-          WHERE country IS NOT NULL AND hidden = false
-          GROUP BY 1 ORDER BY n DESC, 1 LIMIT 60",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(AppError::from)
+/// `include_nsfw` is the same gate the search applies (`SFW_PRIMARY_ONLY`), so an option's count is
+/// what clicking it will actually list: a country whose creators are all adult-flagged shows only
+/// for a reader who asked for adult profiles, instead of offering "Spain (851)" and answering 0.
+pub async fn country_options(pool: &PgPool, include_nsfw: bool) -> Result<Vec<(String, i64)>, AppError> {
+    let sql = format!(
+        "SELECT u.country, count(*)::bigint AS n
+           FROM users u
+          WHERE u.country IS NOT NULL AND u.hidden = false
+            AND ($1 OR {SFW_PRIMARY_ONLY})
+          GROUP BY 1 ORDER BY n DESC, 1 LIMIT 60"
+    );
+    sqlx::query_as::<_, (String, i64)>(&sql)
+        .bind(include_nsfw)
+        .fetch_all(pool)
+        .await
+        .map_err(AppError::from)
 }
