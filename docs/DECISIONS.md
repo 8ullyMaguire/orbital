@@ -2519,3 +2519,44 @@ base handle existing, 8,701 with the identical display name.
 are shared by two or more members and most are agency/placeholder pages; a merge needs the name
 and the numbered-handle evidence on top. Aliasing the duplicate handle with a new table (a redirect
 would lose the "this record is a duplicate" fact that `merged_into` already stores).
+
+## D77 — "Worked with": StashDB scene credits as a co-star graph (2027-01-01)
+
+**Problem.** After D74 the sidebar on her page was honest but empty of information: 120 members
+carry the same three rare tags (sextpanther, throne, loyalfans) at the same weight 11.4, so the
+five rows were the alphabetically first five — "people on the same three platforms", not "people
+like her". Tags cannot say who has worked with whom.
+
+**Where the ids came from.** The crawl already wrote `https://stashdb.org/performers/<uuid>` as a
+link on every imported member: 28,773 visible members carry one (and 17,823 a fansdb.cc performer
+link). No fuzzy name matching needed — the join key is already in `links`.
+
+**Decision.**
+- `scripts/creator-sources/costars.py`: `scenes` fetches `queryScenes(performers:{value:[...40
+  ids...],modifier:INCLUDES}, per_page:100, page:N)` and writes one scene per line (`id`, `studio
+  {id,name}`, performer ids) to `~/.local/state/orbital-costars/scenes/<first id>.jsonl` — one file
+  per batch of 40, so the crawl is resumable and an existing file is a finished batch. `edges`
+  maps performer ids back to member handles and counts pairs; a pair's weight is the number of
+  scenes both are credited in (`studios` column = distinct studios shared, carried in the CSV for
+  later use, not stored yet). The crawl only reads; nothing in it writes to the database.
+- `orbital costars --file costars.csv` → `ops::import_costars`: `entity_edges` with
+  `relation = 'related'`, `score = scenes`, ordered by `LEAST/GREATEST(a,b)` so a pair is one row;
+  idempotent upsert (`score` replaced on re-import, so a later fuller crawl overwrites a sample);
+  handles that do not resolve to a visible member's subject entity are counted as skipped, never
+  guessed; self pairs dropped.
+- `store::costar_members(pool, user_id, limit)` reads the edges of the member's subject entity;
+  the profile gets a "Worked with <first name>" card ("Same scene on StashDB, not paid placement",
+  "12 scenes together" / "1 scene together"), heaviest first, and renders nothing when no credits
+  are imported yet — the card never says "no" to a member it cannot know about.
+
+**Probed before building.** `queryPerformers` takes one `names: String` per call (no multi-name
+criterion), so a name index would be 58k requests — the link column makes that unnecessary.
+`queryScenes` with `performers:{value:[...],modifier:INCLUDES}` answered 44 scenes for a batch of
+40 ids in 0.29 s; 120 performers → 7,134 scenes in 19 s. A 717-batch crawl at 8 workers ran at
+~1 batch/s (measured progress line in the log), i.e. ~13 minutes for the whole directory.
+
+**Rejected.** Name-based matching against StashDB (two performers share a name; the link is exact).
+Storing the pair count as a `mentions`/`same_as` edge (those relations mean identity/association,
+not work). Adding co-star weight to the "People like" formula now — the list is a different claim
+("they worked together") and deserves its own card and its own wording; folding it into a tag
+score would make the number unexplainable.

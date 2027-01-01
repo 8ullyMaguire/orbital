@@ -407,6 +407,15 @@ pub struct Ring {
     pub next_name: String,
 }
 
+/// One row of "Worked with": a member credited in the same StashDB scene (D77).
+pub struct Costar {
+    pub handle: String,
+    pub display_name: String,
+    pub url: String,
+    /// "12 scenes together" or "1 scene together".
+    pub why: String,
+}
+
 pub struct ProfileView {
     pub display_name: String,
     pub handle: String,
@@ -440,6 +449,8 @@ pub struct ProfileView {
     /// Why `similar` is empty, in one sentence, or empty when the list is there. Three different facts
     /// (no tags / nothing shared / nobody else) must not render as the same empty box (D49).
     pub similar_reason: String,
+    /// Members credited in the same scenes on StashDB (D77); empty when no credits are imported yet.
+    pub costars: Vec<Costar>,
     pub first_name: String,
     pub total_members: i64,
 }

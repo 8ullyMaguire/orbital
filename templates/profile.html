@@ -92,6 +92,18 @@
     </div>
     {% endif %}{% endif %}
 
+    {% if p.costars.len() > 0 %}
+    <div class="side-card">
+      <h2>Worked with {{ p.first_name }}</h2>
+      <p class="muted sm">Same scene on StashDB, not paid placement.</p>
+      <ul class="sim">
+        {% for c in p.costars %}
+        <li><a href="{{ c.url }}"><span class="sim-b"><b>{{ c.display_name }}</b><small>@{{ c.handle }}</small></span><span class="sim-why">{{ c.why }}</span></a></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
     <div class="side-card">
       <h2>In the directory</h2>
       <ul class="side-list">

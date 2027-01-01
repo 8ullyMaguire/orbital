@@ -669,6 +669,18 @@ pub async fn profile(
     let similar_reason = if similar.is_empty() { hood_reason.sentence().to_string() } else { String::new() };
 
     // Rings: the primary vertical's ring, then the global one.
+    // D77: who she has worked with, from the StashDB scene credits (empty until `orbital costars`).
+    let costar_rows = store::costar_members(&st.pool, owner.id, 5).await.unwrap_or_default();
+    let costars: Vec<Costar> = costar_rows
+        .iter()
+        .map(|r| Costar {
+            handle: r.handle.clone(),
+            display_name: r.display_name.clone(),
+            url: format!("{}/@{}", ctx.base, r.handle),
+            why: if r.scenes == 1 { "1 scene together".to_string() } else { format!("{} scenes together", r.scenes) },
+        })
+        .collect();
+
     let mut rings: Vec<Ring> = Vec::new();
     let hub = store::owner_id(&st.pool).await?;
     let hub_tags = match hub {
@@ -787,6 +799,7 @@ pub async fn profile(
         rings,
         similar,
         similar_reason,
+        costars,
         first_name: owner
             .display_name
             .split_whitespace()

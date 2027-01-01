@@ -92,6 +92,11 @@ enum Cmd {
         #[arg(long, default_value_t = 0)]
         min_shared: i64,
     },
+    /// Import co-star pairs from `costars.py edges` (handle_a,handle_b,scenes,studios) as entity_edges (D77).
+    Costars {
+        #[arg(long)]
+        file: std::path::PathBuf,
+    },
     /// Merge a duplicate member into the canonical record (D76). Reports without writing unless --apply.
     Merge {
         /// The duplicate's handle, without the @.
@@ -299,6 +304,25 @@ async fn main() -> anyhow::Result<()> {
                     p.dup, p.base, p.display_name, p.dup_links, p.base_links, p.dup_tags, p.base_tags, p.shared_urls
                 );
             }
+        }
+        Cmd::Costars { file } => {
+            let pool = db::connect(&cfg).await?;
+            let text = std::fs::read_to_string(&file)?;
+            let mut rows: Vec<(String, String, f32)> = Vec::new();
+            for line in text.lines() {
+                let f: Vec<&str> = line.split(',').collect();
+                if f.len() < 3 {
+                    continue;
+                }
+                let Ok(scenes) = f[2].parse::<f32>() else { continue };
+                rows.push((f[0].to_string(), f[1].to_string(), scenes));
+            }
+            let r = orbital::ops::import_costars(&pool, &rows).await?;
+            let (edges, members) = orbital::ops::costar_edge_stats(&pool).await?;
+            println!(
+                "costars: {} row(s) read, {} edge(s) written, {} unknown handle(s), {} self pair(s); now {} co-star edge(s) over {} entities",
+                r.rows, r.edges, r.unknown_handle, r.self_pairs, edges, members
+            );
         }
         Cmd::Merge { from, into, apply } => {
             let pool = db::connect(&cfg).await?;

@@ -1389,3 +1389,91 @@ pub async fn merge_member(
     }
     Ok(r)
 }
+
+// ---- D77: StashDB scene credits -> who worked with whom ---------------------------------------
+
+/// What `orbital costars` did with a CSV from `costars.py edges`.
+#[derive(Debug, Default, Clone)]
+pub struct CostarImport {
+    pub rows: u64,
+    pub edges: u64,
+    pub unknown_handle: u64,
+    pub self_pairs: u64,
+}
+
+/// Import co-star pairs (`handle_a,handle_b,scenes,studios`) into `entity_edges` as
+/// `relation = 'related'`, `score = scenes` (D77). Handles that do not resolve to a visible
+/// member's subject entity are counted and skipped, never guessed. Idempotent: a pair's score is
+/// replaced on re-import, so a later, fuller crawl overwrites a sample.
+pub async fn import_costars(
+    pool: &PgPool,
+    rows: &[(String, String, f32)],
+) -> Result<CostarImport, crate::error::AppError> {
+    use std::collections::HashMap;
+    let mut out = CostarImport { rows: rows.len() as u64, ..Default::default() };
+    if rows.is_empty() {
+        return Ok(out);
+    }
+    let mut handles: Vec<String> = Vec::with_capacity(rows.len() * 2);
+    for (a, b, _) in rows {
+        handles.push(a.to_lowercase());
+        handles.push(b.to_lowercase());
+    }
+    let found: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT u.handle, ep.entity_id FROM users u
+           JOIN entity_people ep ON ep.user_id = u.id AND ep.role = 'subject'
+          WHERE u.handle = ANY($1) AND u.hidden = false",
+    )
+    .bind(&handles)
+    .fetch_all(pool)
+    .await?;
+    let map: HashMap<String, Uuid> = found.into_iter().map(|(h, e)| (h.to_lowercase(), e)).collect();
+
+    let mut a_ids: Vec<Uuid> = Vec::new();
+    let mut b_ids: Vec<Uuid> = Vec::new();
+    let mut scores: Vec<f32> = Vec::new();
+    for (a, b, score) in rows {
+        let (Some(&ea), Some(&eb)) = (map.get(&a.to_lowercase()), map.get(&b.to_lowercase())) else {
+            out.unknown_handle += 1;
+            continue;
+        };
+        if ea == eb {
+            out.self_pairs += 1;
+            continue;
+        }
+        a_ids.push(ea);
+        b_ids.push(eb);
+        scores.push(*score);
+    }
+    if a_ids.is_empty() {
+        return Ok(out);
+    }
+    let mut tx = pool.begin().await?;
+    let n = sqlx::query(
+        "INSERT INTO entity_edges (a_entity, b_entity, relation, score, computed_at)
+         SELECT LEAST(a, b), GREATEST(a, b), 'related', s, now()
+           FROM unnest($1::uuid[], $2::uuid[], $3::real[]) AS t(a, b, s)
+          WHERE a <> b
+         ON CONFLICT (a_entity, b_entity, relation)
+         DO UPDATE SET score = EXCLUDED.score, computed_at = now()",
+    )
+    .bind(&a_ids)
+    .bind(&b_ids)
+    .bind(&scores)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    out.edges = n;
+    Ok(out)
+}
+
+/// The edges as the profile reads them: how many co-star pairs exist and how many members have one.
+pub async fn costar_edge_stats(pool: &PgPool) -> Result<(i64, i64), crate::error::AppError> {
+    let row: (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(DISTINCT a_entity) FROM entity_edges WHERE relation = 'related'",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(row)
+}

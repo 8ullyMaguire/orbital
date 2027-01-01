@@ -2720,6 +2720,40 @@ pub struct DuplicatePair {
     pub shared_urls: i64,
 }
 
+/// A member the seed has worked with (D77): `scenes` is the number of StashDB scenes both are
+/// credited in, counted over the credits the `costars.py` crawl fetched.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct CostarRow {
+    pub handle: String,
+    pub display_name: String,
+    pub scenes: i64,
+}
+
+/// "Worked with" for a member: the co-star edges of their subject entity, heaviest first.
+pub async fn costar_members(
+    pool: &PgPool,
+    user_id: Uuid,
+    limit: i64,
+) -> Result<Vec<CostarRow>, AppError> {
+    Ok(sqlx::query_as::<_, CostarRow>(
+        "WITH mine AS (SELECT entity_id FROM entity_people WHERE user_id = $1 AND role = 'subject' LIMIT 1)
+         SELECT u.handle, u.display_name, round(e.score)::bigint AS scenes
+           FROM entity_edges e
+           CROSS JOIN mine
+           JOIN entity_people ep ON ep.entity_id = CASE WHEN e.a_entity = mine.entity_id THEN e.b_entity ELSE e.a_entity END
+                                 AND ep.role = 'subject'
+           JOIN users u ON u.id = ep.user_id AND u.hidden = false
+          WHERE e.relation = 'related'
+            AND (e.a_entity = mine.entity_id OR e.b_entity = mine.entity_id)
+          ORDER BY e.score DESC, u.handle
+          LIMIT $2",
+    )
+    .bind(user_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// Candidate duplicate members (D76): `handle` ends in `-<n>`, the base handle is taken by another
 /// visible member with the same display name (case-insensitive), and they share at least
 /// `min_shared` identical link URLs. Ordered by shared URLs first.
