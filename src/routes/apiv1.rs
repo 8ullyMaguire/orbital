@@ -223,7 +223,10 @@ async fn search(
 ) -> PageResult<Response> {
     let limit = q.limit.unwrap_or(20).clamp(1, 100);
     let term = q.q.trim().to_string();
-    if term.is_empty() {
+    // A category and/or a follower floor with no text is a query too (D68/D69); only a request with
+    // nothing at all is answered with the empty page.
+    let cat_pre = q.cat.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    if term.is_empty() && q.min_followers.is_none() && cat_pre.is_none() {
         return Ok(cached(
             &headers,
             json!({ "q": "", "total": 0, "members": [], "tags": [] }),
@@ -531,5 +534,9 @@ fn member_json(m: &MemberStat, base: &str) -> Value {
         "visitors_7d": m.visitors_7d,
         "clicks": m.clicks,
         "joined": m.created_at,
+        // D68/D69: the measured follower count and its top-percent inside the category, when known.
+        "followers": m.followers,
+        "followers_category": m.followers_category,
+        "followers_pct": m.followers_pct,
     })
 }
