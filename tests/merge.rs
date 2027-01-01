@@ -116,8 +116,26 @@ async fn the_merge_unions_the_record_and_leaves_a_redirect_path(pool: PgPool) {
     // Before: the handle is claimed by two members (this is why x.com/SINFORSILK was a search).
     assert!(store::handle_owner(&pool, "sinforsilk").await.expect("owner").is_none());
 
+    // Observations about the record: they move with it, they do not block the merge (a real
+    // duplicate has source_hits and profile_views — her record had 28 and 24).
+    sqlx::query("INSERT INTO source_hits (user_id, session_hash) VALUES ($1, 's1')")
+        .bind(rich.user)
+        .execute(&pool)
+        .await
+        .expect("hit");
+    sqlx::query("INSERT INTO profile_views (user_id, session_hash) VALUES ($1, 's1')")
+        .bind(rich.user)
+        .execute(&pool)
+        .await
+        .expect("view");
+
     let r = merge_member(&pool, "tokyo-2", "tokyo", false).await.expect("merge");
     assert_eq!((r.links_added, r.tags_added, r.handles_moved), (2, 3, 2), "{}", report(&r));
+    assert!(r.observations_moved >= 2, "{}", r.observations_moved);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM source_hits WHERE user_id = $1").bind(thin.user).fetch_one(&pool).await.expect("hits");
+    assert_eq!(kept, 1, "the hit followed the record");
+    let gone: i64 = sqlx::query_scalar("SELECT count(*) FROM profile_views WHERE user_id = $1").bind(rich.user).fetch_one(&pool).await.expect("views");
+    assert_eq!(gone, 0);
 
     // The keeper has the union of links (no duplicate URLs) and tags.
     let links: Vec<String> = sqlx::query_scalar("SELECT url FROM links WHERE user_id = $1 ORDER BY position").bind(thin.user).fetch_all(&pool).await.expect("links");
@@ -156,6 +174,7 @@ async fn a_member_with_activity_is_refused(pool: PgPool) {
         .await
         .expect("session");
     let err = merge_member(&pool, "tokyo-2", "tokyo", false).await.expect_err("refused");
+    assert!(err.to_string().contains("not a crawl duplicate"), "{err}");
     let msg = err.to_string();
     assert!(msg.contains("sessions"), "{msg}");
     let hidden: bool = sqlx::query_scalar("SELECT hidden FROM users WHERE id = $1").bind(rich.user).fetch_one(&pool).await.expect("u");

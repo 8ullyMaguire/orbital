@@ -1099,13 +1099,16 @@ pub struct MergeReport {
     pub secondaries_added: u64,
     pub handles_moved: u64,
     pub entity_tags_added: u64,
+    pub observations_moved: u64,
     pub keeper_entity: Option<String>,
     pub merged_entity: Option<String>,
 }
 
 /// Tables that hold a person's own activity. A member with any row in these is not a crawl
 /// duplicate and is refused: moving a ballot, a session or an endorsement is not a merge, it is a
-/// decision about a person, and the row stays untouched.
+/// decision about a person, and the row stays untouched. Observations ABOUT the record (source_hits,
+/// impressions, profile_views, rank_snapshots, flags against it) are not here — they move with it,
+/// see the `observations_moved` step below.
 const ACTIVITY_TABLES: &[(&str, &str)] = &[
     ("sessions", "user_id"),
     ("api_tokens", "user_id"),
@@ -1114,15 +1117,10 @@ const ACTIVITY_TABLES: &[(&str, &str)] = &[
     ("reviews", "user_id"),
     ("review_votes", "user_id"),
     ("flags", "flagger_id"),
-    ("flags", "target_user_id"),
-    ("source_hits", "user_id"),
-    ("impressions", "user_id"),
-    ("rank_snapshots", "user_id"),
     ("tag_endorsements", "user_id"),
     ("curation", "user_id"),
     ("contribution_grants", "user_id"),
     ("contribution_log", "actor_id"),
-    ("profile_views", "user_id"),
     ("vertical_votes", "user_id"),
     ("entity_edits", "user_id"),
     ("vertical_proposals", "proposed_by"),
@@ -1336,6 +1334,47 @@ pub async fn merge_member(
         }
         _ => {}
     }
+
+    // Observations about the record follow the record (measured on her duplicate: 28 source_hits,
+    // 24 profile_views, nothing else). No row here is a decision the person made.
+    r.observations_moved += sqlx::query("UPDATE source_hits SET user_id = $1 WHERE user_id = $2")
+        .bind(into)
+        .bind(from)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    r.observations_moved += sqlx::query("UPDATE rank_snapshots SET user_id = $1 WHERE user_id = $2")
+        .bind(into)
+        .bind(from)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    r.observations_moved += sqlx::query("UPDATE flags SET target_user_id = $1 WHERE target_user_id = $2")
+        .bind(into)
+        .bind(from)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    sqlx::query(
+        "INSERT INTO impressions (surface, user_id, bucket, count)
+         SELECT surface, $1, bucket, count FROM impressions WHERE user_id = $2
+         ON CONFLICT (surface, user_id, bucket) DO UPDATE SET count = impressions.count + EXCLUDED.count",
+    )
+    .bind(into)
+    .bind(from)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM impressions WHERE user_id = $2").bind(into).bind(from).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO profile_views (user_id, session_hash, vertical_context, view_date, created_at)
+         SELECT $1, session_hash, vertical_context, view_date, created_at FROM profile_views WHERE user_id = $2
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(into)
+    .bind(from)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM profile_views WHERE user_id = $2").bind(into).bind(from).execute(&mut *tx).await?;
 
     sqlx::query("UPDATE users SET hidden = true WHERE id = $1")
         .bind(from)

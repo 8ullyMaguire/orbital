@@ -304,10 +304,11 @@ async fn main() -> anyhow::Result<()> {
             let pool = db::connect(&cfg).await?;
             let r = orbital::ops::merge_member(&pool, &from, &into, !apply).await?;
             println!(
-                "{}merge {} -> {}: links +{}, tags +{}, secondaries +{}, handles moved {}, entity tags +{}, entity {} -> {}",
+                "{}merge {} -> {}: links +{}, tags +{}, secondaries +{}, handles moved {}, entity tags +{}, observations moved {}, entity {} -> {}",
                 if r.dry_run { "dry-run " } else { "" },
                 r.from, r.into, r.links_added, r.tags_added, r.secondaries_added, r.handles_moved,
-                r.entity_tags_added, r.merged_entity.unwrap_or_else(|| "-".into()), r.keeper_entity.unwrap_or_else(|| "-".into())
+                r.entity_tags_added, r.observations_moved,
+                r.merged_entity.unwrap_or_else(|| "-".into()), r.keeper_entity.unwrap_or_else(|| "-".into())
             );
             if r.dry_run {
                 println!("nothing written; pass --apply to commit");
