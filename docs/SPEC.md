@@ -927,8 +927,13 @@ Invariants the migration must enforce, not the caller (each one has a test that 
   `(year, category_slug, coalesce(user_id::text, visitor_hash))` is the one-voter rule; the insert is
   `ON CONFLICT DO NOTHING` and a `None` return is a 409.
 - Eligibility is one constant, `awards::ELIGIBILITY`: `e.kind = 'person' AND e.hidden = false AND
-  e.merged_into IS NULL`, interpolated into the category count, the candidate search and the slug
-  resolution. A category is listed only with ≥ 2 eligible candidates.
+  e.merged_into IS NULL`, interpolated into the category count, the hand and the slug resolution. A
+  category is listed only with ≥ 2 eligible candidates.
+- **The ballot is a dealt hand (D66)**: `store::award_hand` orders the category's eligible entities
+  by `md5(hand_seed(year, category, voter, deal) || ':' || id)` and takes `HAND_SIZE` (10). The voter
+  key is `u:<user id>` or `v:<visitor hash>`; `?d=n` deals another ten, `n` clamped to `MAX_DEAL`
+  (10). The page shows the hand and no search; the POST carries `deal` and the server recomputes
+  that hand, refusing any slug outside it.
 - The cycle is data, `awards::window(year)`: default vote 1–31 December of the year, publish 1 January
   of the next year. **2026 ran late** (owner, 2027-01-01): vote 1–31 January 2027, publish 1 February
   2027. `awards::phase` is Upcoming / Open / Counting / Published; ballots are accepted only while
@@ -941,8 +946,26 @@ Invariants the migration must enforce, not the caller (each one has a test that 
   (30/hour per client) through `polaris-ratelimit`; every cast and every conflict writes a
   `contribution_log` row with action `award.vote`.
 - Routes: `GET /awards` (303 → the open cycle's year), `GET /awards/{year}`,
-  `GET|POST /awards/{year}/{category}`. The ballot is built with links (`?p=slug1,slug2`), no JS; the
-  form posts one field `ranking=slug,slug,…`.
+  `GET|POST /awards/{year}/{category}`. The ballot is built with links (`?d=n&p=slug1,slug2`), no JS;
+  the form posts `ranking=slug,slug,…` and `deal=n`.
+
+## 5d. A pasted profile link finds the person (D65, implemented 2027-01-01)
+
+- `src/social.rs` parses a URL on 38 platforms to `(platform, handle)`: a host-suffix registry plus a
+  per-platform path rule (X `/<h>`, TikTok `/<@h>`, YouTube `/@h` | `/channel/UC…` | `/c/h` |
+  `/user/h`, Reddit `/u/h`, Bluesky `/profile/h`, ManyVids `/Profile/<id>`, …). One shared route-word
+  list means `/home`, `/p/<id>`, `/status/<n>`, `/r/<sub>`, `/watch` and video links yield no identity.
+- Table `entity_handles(entity_id, platform, handle, created_at)`, PK `(platform, handle)` (migration
+  0013); `handle = lower(handle)`, 2–64 chars. Derived data: `orbital handles` rebuilds it from every
+  member's `links` and every `entities.canonical_key` that is a `url:` (idempotent, 500-row inserts).
+- `GET /search?q=<profile link>` resolves through the same parser and 303s to `/@{member handle}` when
+  the handle is indexed; a link that is not a profile is an ordinary search and is not recorded as a
+  search gap. `store::entity_by_handle` joins the entity, its `subject` member and the category label,
+  skipping hidden and merged entities.
+- Vertical `social` ("Social Creators", `camera`, sort 95) added by migration 0014 for the feed-native
+  creators of D67; `populated_verticals` keeps it out of the nav until it has members.
+- `scripts/wikidata-creators.py` (D67) writes the same staging CSV as `scripts/creator-sources/build.py`
+  (no header row, `\n` ends), so `scripts/creator-sources/import.sql` loads either source.
 
 ## 6. Verification
 

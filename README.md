@@ -340,15 +340,32 @@ appear in a leaderboard, a search result, a feed or the sitemap. A member with a
 SFW primary and an adult secondary still ranks on their SFW vertical — their SFW
 card simply says nothing about the other listing.
 
-## Yearly awards (D64)
+## Yearly awards (D64, D66)
 
 `/awards` redirects to the cycle in progress; `/awards/{year}` lists every category with two or more
-eligible candidates; `/awards/{year}/{category}` builds a ranked ballot (2–10 candidates, best first)
-without JavaScript and publishes the truncated-Borda ranking once the cycle's publish instant has
-passed. One ballot per voter per category per year — account when signed in, hashed visitor cookie
+eligible candidates; `/awards/{year}/{category}` **deals the voter ten random candidates** from the
+category (`?d=n` for another ten, up to ten deals) and they rank 2–10 of them, best first, without
+JavaScript; the truncated-Borda ranking publishes once the cycle's publish instant has passed. The
+ballot must come from the hand dealt — the vote is a sample of the category, never a search of it. One ballot per voter per category per year — account when signed in, hashed visitor cookie
 otherwise. Voting is 1–31 December of the award year and results publish 1 January; the **2026 award
 ran late** (vote 1–31 January 2027, publish 1 February 2027). No traffic count feeds the ranking.
 Writes go through the `award.vote` capability (default `open`) and the `award-vote` rate-limit bucket.
+
+## Finding a person by a profile link (D65)
+
+Paste a profile URL from X, Instagram, TikTok, YouTube, Twitch, OnlyFans, Fansly, Reddit, Bluesky,
+GitHub and thirty other platforms into the search box and it lands on the member's page
+(`/search?q=https://www.instagram.com/<handle>` → `/@<member>`). The index (`entity_handles`) is
+derived from members' links by `orbital handles`. A link to a post, a listing or a video is not a
+person and stays an ordinary search.
+
+## The catalogue's creators (D67)
+
+`scripts/wikidata-creators.py` pulls the wiki half of the web — 13,589 creators from Wikidata with a
+handle on X/Instagram/TikTok/YouTube/Twitch — into the same staging CSV the stash-box crawl uses, so
+`scripts/creator-sources/import.sql` loads either. Vertical by occupation: adult performers to
+`nsfw`, streamers to `gaming`, YouTubers/vloggers to `youtube`, the feed-native to the `social`
+vertical (migration 0014). Then `orbital catalogue` (entities) and `orbital handles`.
 
 ## Licence
 
