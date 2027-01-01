@@ -172,8 +172,10 @@ async fn an_adult_only_country_is_offered_only_to_a_reader_who_asked_for_adult(p
     assert!(body.contains("/@spainish"), "adult=1 lists them");
     let (_s, body) = get_with(&app, "/search?q=&adult=1", None).await;
     assert!(body.contains("Spain (1)"), "the select shows the country with its count for an adult reader");
+    assert!(body.contains("aria-label=\"Country\""), "and the selects are there for that reader");
     let (_s, body) = get_with(&app, "/search?q=", None).await;
     assert!(!body.contains("Spain (1)"), "and not for the default reader");
+    assert!(!body.contains("aria-label=\"Country\""), "with no visible countries the selects are not offered at all");
     let (_s, body) = get_with(&app, "/search?q=", Some(("cf-ipcountry", "ES"))).await;
     assert!(!body.contains("In my country"), "and a country with nothing to list gets no chip");
 }

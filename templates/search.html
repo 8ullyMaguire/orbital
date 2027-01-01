@@ -14,6 +14,7 @@
     <select name="min" aria-label="Minimum followers">
       {% for f in follower_choices %}<option value="{{ f.0 }}"{% if min == f.0 %} selected{% endif %}>{{ f.1 }}</option>{% endfor %}
     </select>
+    {% if !countries.is_empty() %}
     <select name="region" aria-label="Region">
       <option value="">Anywhere</option>
       {% for r in regions %}<option value="{{ r.0 }}"{% if region == r.0 %} selected{% endif %}>{{ r.1 }}</option>{% endfor %}
@@ -22,6 +23,7 @@
       <option value="">Any country</option>
       {% for c in countries %}<option value="{{ c.0 }}"{% if country == c.0 %} selected{% endif %}>{{ c.1 }}</option>{% endfor %}
     </select>
+    {% endif %}
     <select name="order" aria-label="Order">
       <option value=""{% if order != "followers" %} selected{% endif %}>A–Z</option>
       <option value="followers"{% if order == "followers" %} selected{% endif %}>Most followers</option>
