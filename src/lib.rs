@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod awards;
 pub mod bot;
 pub mod config;
 pub mod contribution;
@@ -73,6 +74,7 @@ pub async fn build_router(state: AppState) -> Router {
         .merge(routes::estate::router())
         .merge(routes::api::router())
         .merge(routes::contribution::router())
+        .merge(routes::awards::router())
         .merge(routes::apiv1::router())
         .merge(routes::track::router())
         .merge(routes::prefs::router())

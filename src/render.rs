@@ -584,6 +584,57 @@ pub fn profile_jsonld(
 // replaced with the tag-overlap neighbourhood. The neighbourhood names the actual tags ("shares rust, cli"), so
 // this became a second, quieter way to explain the same list — deleted rather than kept as a fallback nobody calls.
 
+// ---- awards (D64) --------------------------------------------------------------------------
+
+#[derive(Template, WebTemplate)]
+#[template(path = "awards.html")]
+pub struct AwardsTemplate {
+    pub layout: Layout,
+    pub year: i32,
+    pub open: bool,
+    pub upcoming: bool,
+    pub counting: bool,
+    pub published: bool,
+    pub opens: String,
+    pub closes: String,
+    pub publishes: String,
+    pub categories: Vec<crate::store::AwardCategoryRow>,
+    pub years: Vec<i32>,
+}
+
+/// One clickable candidate on the ballot page. `href` is built in Rust so the template never
+/// concatenates or encodes a query string itself; the same struct is used for an "Add" link and
+/// for a "Remove" link.
+#[derive(Clone)]
+pub struct BallotLink {
+    pub title: String,
+    pub href: String,
+}
+
+#[derive(Template, WebTemplate)]
+#[template(path = "award_category.html")]
+pub struct AwardCategoryTemplate {
+    pub layout: Layout,
+    pub year: i32,
+    pub category_slug: String,
+    pub category_label: String,
+    pub open: bool,
+    pub upcoming: bool,
+    pub counting: bool,
+    pub published: bool,
+    pub opens: String,
+    pub closes: String,
+    pub publishes: String,
+    pub ballots: i64,
+    pub voted: bool,
+    pub cast_ok: bool,
+    pub picked: Vec<BallotLink>,
+    pub p_csv: String,
+    pub q: String,
+    pub candidates: Vec<BallotLink>,
+    pub standings: Vec<crate::awards::Standing>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

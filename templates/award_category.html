@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}{{ category_label }} — {{ layout.t("awards.title") }} {{ year }} — {{ layout.site_name }}{% endblock %}
+{% block canonical %}{{ layout.base }}/awards/{{ year }}/{{ category_slug }}{% endblock %}
+{% block content %}
+<section class="wrap section">
+  <p class="muted sm"><a href="/awards/{{ year }}">{{ layout.t("awards.title") }} {{ year }}</a></p>
+  <h1 class="h-sm">{{ category_label }}</h1>
+  <p class="muted sm">
+    {% if open %}{{ layout.t("awards.closes") }} {{ closes }} — {% endif %}
+    {% if upcoming %}{{ layout.t("awards.opens") }} {{ opens }} — {% endif %}
+    {% if counting %}{{ layout.t("awards.counting") }} {{ publishes }} — {% endif %}
+    {% if published %}{{ layout.t("awards.published") }} — {% endif %}
+    {{ ballots }} {{ layout.t("awards.ballots") }}
+  </p>
+  {% if cast_ok %}<p class="pill">{{ layout.t("awards.cast_ok") }}</p>{% endif %}
+  {% if open %}
+    {% if voted %}
+      <p class="pill">{{ layout.t("awards.voted") }}</p>
+    {% else %}
+      <h2 class="h-sm">{{ layout.t("awards.your_ballot") }}</h2>
+      {% if picked.len() > 0 %}
+      <ol class="chips">
+        {% for p in picked %}<li class="chip">{{ p.title }} <a href="{{ p.href }}" aria-label="{{ layout.t("awards.remove") }} {{ p.title }}">×</a></li>{% endfor %}
+      </ol>
+      {% else %}
+      <p class="muted sm">{{ layout.t("awards.pick_hint") }}</p>
+      {% endif %}
+      {% if picked.len() >= 2 %}
+      <form method="post" action="/awards/{{ year }}/{{ category_slug }}">
+        <input type="hidden" name="ranking" value="{{ p_csv }}">
+        <button class="btn" type="submit">{{ layout.t("awards.cast") }}</button>
+      </form>
+      {% else %}
+      <p class="muted sm">{{ layout.t("awards.need_two") }}</p>
+      {% endif %}
+      <form class="searchrow" action="/awards/{{ year }}/{{ category_slug }}" method="get" role="search">
+        <input type="search" name="q" value="{{ q }}" placeholder="{{ layout.t("awards.search_ph") }}" aria-label="{{ layout.t("awards.search_ph") }}">
+        <input type="hidden" name="p" value="{{ p_csv }}">
+        <button class="btn" type="submit">{{ layout.t("awards.search") }}</button>
+      </form>
+      <div class="chips">
+        {% for c in candidates %}<a class="chip" href="{{ c.href }}">{{ c.title }} <span class="chip-n">+</span></a>{% endfor %}
+      </div>
+    {% endif %}
+  {% endif %}
+  {% if standings.len() > 0 %}
+  <section id="results" data-award-standings>
+    <h2 class="h-sm">{{ layout.t("awards.results") }}</h2>
+    <ol class="chips">
+      {% for s in standings %}<li class="chip">#{{ s.rank }} · {{ s.title }} · {{ s.points }} {{ layout.t("awards.points") }}</li>{% endfor %}
+    </ol>
+  </section>
+  {% endif %}
+  {% if counting %}
+    {% if standings.len() == 0 %}
+    <p class="muted">{{ layout.t("awards.no_ballots") }}</p>
+    {% endif %}
+  {% endif %}
+  {% if published %}
+    {% if standings.len() == 0 %}
+    <p class="muted">{{ layout.t("awards.no_ballots") }}</p>
+    {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

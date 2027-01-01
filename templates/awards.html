@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ layout.t("awards.title") }} {{ year }} — {{ layout.site_name }}{% endblock %}
+{% block description %}{{ layout.t("awards.lede") }}{% endblock %}
+{% block canonical %}{{ layout.base }}/awards/{{ year }}{% endblock %}
+{% block content %}
+<section class="wrap section">
+  <h1 class="h-sm">{{ layout.t("awards.title") }} {{ year }}</h1>
+  <p class="muted">{{ layout.t("awards.lede") }}</p>
+  <p class="muted sm">
+    {% if open %}{{ layout.t("awards.closes") }} {{ closes }}{% endif %}
+    {% if upcoming %}{{ layout.t("awards.opens") }} {{ opens }}{% endif %}
+    {% if counting %}{{ layout.t("awards.counting") }} {{ publishes }}{% endif %}
+    {% if published %}{{ layout.t("awards.published") }}{% endif %}
+  </p>
+  {% if categories.len() > 0 %}
+  <div class="vgrid">
+    {% for c in categories %}
+    <article class="vcard">
+      <div class="vcard-h">
+        <a class="vname" href="/awards/{{ year }}/{{ c.slug }}">{{ c.label }}</a>
+        <span class="pill">{{ c.candidates }} {{ layout.t("awards.candidates") }}</span>
+      </div>
+      <p class="muted sm">{{ c.ballots }} {{ layout.t("awards.ballots") }}{% if published %} — <a href="/awards/{{ year }}/{{ c.slug }}#results">{{ layout.t("awards.results") }}</a>{% endif %}</p>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted">{{ layout.t("awards.empty") }}</p>
+  {% endif %}
+  <p class="muted sm">{% for y in years %}<a href="/awards/{{ y }}">{{ y }}</a>{% if !loop.last %} · {% endif %}{% endfor %}</p>
+</section>
+{% endblock %}

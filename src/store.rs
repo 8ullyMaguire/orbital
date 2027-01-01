@@ -2036,3 +2036,206 @@ pub async fn wanted_links(
     .bind(limit)
     .fetch_all(pool).await.map_err(AppError::from)
 }
+
+// ---- awards (D64) --------------------------------------------------------------------------
+// Everything the awards feature reads or writes lives below this line, and no query here reads a
+// click or visit table. The tally is what voters ranked, full stop.
+
+use crate::awards::{self as award_rules, Candidate, Standing};
+
+/// One category on a year's awards page: label, eligible candidate count, ballots received. A
+/// category with fewer than two eligible candidates has nothing to rank and is not listed.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AwardCategoryRow {
+    pub slug: String,
+    pub label: String,
+    pub nsfw: bool,
+    pub candidates: i64,
+    pub ballots: i64,
+}
+
+pub async fn award_categories(
+    pool: &PgPool,
+    year: i32,
+    include_nsfw: bool,
+) -> Result<Vec<AwardCategoryRow>, AppError> {
+    let elig = award_rules::ELIGIBILITY;
+    let sql = format!(
+        "SELECT c.slug, c.label, c.nsfw, k.candidates,
+                (SELECT count(*) FROM award_ballots b
+                  WHERE b.year = $1 AND b.category_slug = c.slug) AS ballots
+           FROM categories c
+           CROSS JOIN LATERAL (
+               SELECT count(*) AS candidates FROM entities e
+                WHERE e.category_slug = c.slug AND {elig}
+           ) k
+          WHERE (NOT c.nsfw OR $2)
+            AND k.candidates >= 2
+          ORDER BY c.sort, c.label"
+    );
+    sqlx::query_as::<_, AwardCategoryRow>(&sql)
+        .bind(year)
+        .bind(include_nsfw)
+        .fetch_all(pool)
+        .await
+        .map_err(AppError::from)
+}
+
+/// The years worth linking: the current one plus every year that has ballots.
+pub async fn award_years(pool: &PgPool, current: i32) -> Result<Vec<i32>, AppError> {
+    sqlx::query_scalar(
+        "SELECT y FROM (SELECT DISTINCT year AS y FROM award_ballots UNION SELECT $1) s
+          ORDER BY y DESC",
+    )
+    .bind(current)
+    .fetch_all(pool)
+    .await
+    .map_err(AppError::from)
+}
+
+/// The ballot's candidate search. Bounded to `limit` rows whatever the category holds; `q`
+/// narrows by title. `ELIGIBILITY` is the one rule.
+pub async fn ballot_candidates(
+    pool: &PgPool,
+    category: &str,
+    q: &str,
+    limit: i64,
+) -> Result<Vec<Candidate>, AppError> {
+    let elig = award_rules::ELIGIBILITY;
+    let sql = format!(
+        "SELECT e.slug, e.title FROM entities e
+          WHERE e.category_slug = $1 AND {elig}
+            AND ($2 = '' OR e.title ILIKE $3)
+          ORDER BY e.title, e.slug
+          LIMIT $4"
+    );
+    let like = format!("%{}%", q.replace('%', "").replace('_', ""));
+    sqlx::query_as::<_, Candidate>(&sql)
+        .bind(category)
+        .bind(q)
+        .bind(like)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(AppError::from)
+}
+
+/// The (slug, title, id) rows for the slugs a voter submitted, restricted to this category's
+/// eligible candidates. Returns fewer rows than asked when any slug is ineligible — the caller
+/// compares counts, so a crafted POST cannot put a non-candidate on a ballot.
+pub async fn resolve_ballot(
+    pool: &PgPool,
+    category: &str,
+    slugs: &[String],
+) -> Result<Vec<(String, String, Uuid)>, AppError> {
+    let elig = award_rules::ELIGIBILITY;
+    let sql = format!(
+        "SELECT e.slug, e.title, e.id FROM entities e
+          WHERE e.category_slug = $1 AND {elig} AND e.slug = ANY($2)"
+    );
+    sqlx::query_as::<_, (String, String, Uuid)>(&sql)
+        .bind(category)
+        .bind(slugs)
+        .fetch_all(pool)
+        .await
+        .map_err(AppError::from)
+}
+
+/// The insert. `None` means this voter already has a ballot for this category and year: the unique
+/// index `award_ballots_once_per_voter` answers it, so a double-click cannot become two rows and a
+/// SELECT-then-INSERT cannot race.
+pub async fn cast_award_ballot(
+    pool: &PgPool,
+    year: i32,
+    category: &str,
+    user_id: Option<Uuid>,
+    visitor_hash: Option<&str>,
+    ranking: &[Uuid],
+) -> Result<Option<i64>, AppError> {
+    sqlx::query_scalar::<_, i64>(
+        "INSERT INTO award_ballots (year, category_slug, user_id, visitor_hash, ranking)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT DO NOTHING
+         RETURNING id",
+    )
+    .bind(year)
+    .bind(category)
+    .bind(user_id)
+    .bind(visitor_hash)
+    .bind(ranking)
+    .fetch_optional(pool)
+    .await
+    .map_err(AppError::from)
+}
+
+/// Whether this voter has already cast a ballot in this category for this year. Keyed exactly the
+/// way the unique index is.
+pub async fn has_award_ballot(
+    pool: &PgPool,
+    year: i32,
+    category: &str,
+    user_id: Option<Uuid>,
+    visitor_hash: Option<&str>,
+) -> Result<bool, AppError> {
+    let key = user_id.map(|u| u.to_string());
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+           SELECT 1 FROM award_ballots
+            WHERE year = $1 AND category_slug = $2
+              AND coalesce(user_id::text, visitor_hash) = coalesce($3::text, $4::text))",
+    )
+    .bind(year)
+    .bind(category)
+    .bind(key)
+    .bind(visitor_hash)
+    .fetch_one(pool)
+    .await
+    .map_err(AppError::from)
+}
+
+/// The tally, from ballots only. Truncated Borda: each placement scores `len + 1 - position`, so
+/// the sum below is the score. Ordered points desc, first-place ranks desc, ballots desc, slug
+/// asc; `with_competition_ranks` turns points into shared ranks.
+pub async fn award_ranking(
+    pool: &PgPool,
+    year: i32,
+    category: &str,
+) -> Result<Vec<Standing>, AppError> {
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        slug: String,
+        title: String,
+        points: i64,
+        firsts: i64,
+        ranked_on: i64,
+    }
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT e.slug, e.title,
+                sum(array_length(b.ranking, 1) + 1 - u.pos)::bigint AS points,
+                count(*) FILTER (WHERE u.pos = 1)::bigint AS firsts,
+                count(*)::bigint AS ranked_on
+           FROM award_ballots b
+           CROSS JOIN LATERAL unnest(b.ranking) WITH ORDINALITY AS u(entity_id, pos)
+           JOIN entities e ON e.id = u.entity_id
+          WHERE b.year = $1 AND b.category_slug = $2
+          GROUP BY e.slug, e.title
+          ORDER BY points DESC, firsts DESC, ranked_on DESC, e.slug ASC",
+    )
+    .bind(year)
+    .bind(category)
+    .fetch_all(pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(award_rules::with_competition_ranks(
+        rows.into_iter()
+            .map(|r| Standing {
+                slug: r.slug,
+                title: r.title,
+                points: r.points,
+                firsts: r.firsts,
+                ranked_on: r.ranked_on,
+                rank: 0,
+            })
+            .collect(),
+    ))
+}

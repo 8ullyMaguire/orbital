@@ -63,6 +63,23 @@ async fn get(app: &Router, path: &str, cookie: &str) -> (StatusCode, String, Opt
     call(app, Request::get(path).header("cookie", cookie).body(Body::empty()).unwrap()).await
 }
 
+/// A form-encoded POST (the awards ballot route is a form, not JSON).
+async fn post_form(
+    app: &Router,
+    path: &str,
+    form: &str,
+    cookie: Option<&str>,
+) -> (StatusCode, String, Option<String>) {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("content-type", "application/x-www-form-urlencoded");
+    if let Some(c) = cookie {
+        req = req.header("cookie", c);
+    }
+    call(app, req.body(Body::from(form.to_string())).unwrap()).await
+}
+
 /// A real account with a real password hash, then a real login, so the session cookie is the one a
 /// browser would hold rather than a fixture-invented token.
 async fn member(pool: &PgPool, handle: &str, trust: i16) -> String {
@@ -485,4 +502,33 @@ async fn an_omitted_vertical_is_read_from_the_link(pool: PgPool) {
         ).bind(handle).fetch_one(&pool).await.unwrap();
         assert_eq!(rows, 1, "the detected vertical is written as the primary: {handle}");
     }
+}
+
+/// D64: the ballot route reads its declared capability like every other write. Flipped to `login`,
+/// an anonymous ballot is refused before any row is written.
+#[sqlx::test]
+async fn the_award_ballot_obeys_its_declared_gate(pool: PgPool) {
+    sqlx::query("INSERT INTO categories (slug, label, sort, nsfw) VALUES ('music', 'Music', 1, false)")
+        .execute(&pool).await.expect("category");
+    for (i, title) in ["Alice", "Bob"].iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO entities (slug, kind, canonical_key, title, category_slug)
+             VALUES ($1, 'person', $2, $3, 'music')",
+        )
+        .bind(format!("music-{i}"))
+        .bind(format!("https://example.test/music/{i}"))
+        .bind(title)
+        .execute(&pool).await.expect("entity");
+    }
+    let mut c = cfg();
+    c.contribution = c.contribution.with_gate("award.vote", GateMode::Login);
+    let app = app_with(pool.clone(), c).await;
+
+    let y = orbital::awards::default_year(chrono::Utc::now());
+    let (status, body, _) =
+        post_form(&app, &format!("/awards/{y}/music"), "ranking=music-0,music-1", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{}", body);
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM award_ballots")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(n, 0, "the gate ran before the INSERT");
 }

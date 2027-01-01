@@ -40,6 +40,7 @@
         </div>
       </details>
       <a class="nav-a" href="/search">{{ layout.t("nav.search") }}</a>
+      <a class="nav-a" href="/awards">{{ layout.t("nav.awards") }}</a>
     </nav>
     <div class="top-r">
       <details class="mnav">
@@ -50,6 +51,7 @@
           <a class="drop-i" href="/v/{{ n.slug }}">{{ n.icon|safe }}<span>{{ n.label }}</span></a>
           {% endfor %}
           <a class="drop-i" href="/search">{{ layout.t("nav.search") }}</a>
+          <a class="drop-i" href="/awards">{{ layout.t("nav.awards") }}</a>
         </div>
       </details>
       <a class="nav-a sm" href="{{ layout.lang_switch_href() }}" hreflang="{% if layout.lang.code() == "es" %}en{% else %}es{% endif %}" rel="alternate">{{ layout.lang_switch_label() }}</a>

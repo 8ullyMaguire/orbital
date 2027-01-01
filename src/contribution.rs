@@ -37,6 +37,10 @@ pub const CLASS_USER_WRITE: &str = "user-write";
 /// which is exactly the "dozens of anonymous profiles a day" the launch requirement rules out.
 pub const CLASS_ANON_DAY: &str = "anon-write-day";
 pub const CLASS_USER_DAY: &str = "user-write-day";
+/// Ballots get their own bucket: the contribution write budget (12/5 min, 8 a day per client) is
+/// sized for writes that create rows, and a reader voting across ten categories is not a spammer.
+/// 30 an hour is more than a reader needs and far less than a cookie-minting script wants.
+pub const CLASS_AWARD: &str = "award-vote";
 pub const CLASS_READ: &str = "read";
 pub const ACTION_TELEMETRY: &str = "telemetry.view";
 /// Wanted links open to every signed-in user, then tighten as real contributors arrive.
@@ -50,6 +54,7 @@ pub const ACTIONS: &[&str] = &[
     "link.edit",
     "review.write",
     "ballot.cast",
+    "award.vote",
     "entity.edit",
     "flag.file",
     "vertical.propose",
@@ -186,7 +191,8 @@ impl Config {
             .class(CLASS_ANON_WRITE, anon_write)
             .class(CLASS_USER_WRITE, user_write)
             .class(CLASS_ANON_DAY, anon_day)
-            .class(CLASS_USER_DAY, user_day);
+            .class(CLASS_USER_DAY, user_day)
+            .class(CLASS_AWARD, Quota { permits: 30, per: Duration::from_secs(3600) });
         limits.validate().map_err(|e| anyhow::anyhow!("{}", e))?;
         let limiter = Arc::new(Limiter::new(limits.clone()));
         Ok(Self {
@@ -213,7 +219,8 @@ impl Config {
             .class(CLASS_ANON_WRITE, Quota { permits: 12, per: Duration::from_secs(300) })
             .class(CLASS_USER_WRITE, Quota { permits: 120, per: Duration::from_secs(300) })
             .class(CLASS_ANON_DAY, Quota { permits: 8, per: Duration::from_secs(86_400) })
-            .class(CLASS_USER_DAY, Quota { permits: 200, per: Duration::from_secs(86_400) });
+            .class(CLASS_USER_DAY, Quota { permits: 200, per: Duration::from_secs(86_400) })
+            .class(CLASS_AWARD, Quota { permits: 30, per: Duration::from_secs(3600) });
         let limiter = Arc::new(Limiter::new(limits.clone()));
         Self {
             policy,

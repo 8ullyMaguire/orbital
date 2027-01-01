@@ -56,7 +56,7 @@ pub(crate) fn card(m: &MemberStat, base: &str, rank: usize, mode: StatMode, now:
     c
 }
 
-fn layout_for(
+pub(crate) fn layout_for(
     ctx: &Ctx,
     verticals: &[crate::models::VerticalRow],
     me: Option<&User>,
