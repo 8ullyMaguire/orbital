@@ -216,7 +216,7 @@ async fn the_ballot_table_enforces_one_ballot_per_voter_and_a_real_ranking(pool:
 async fn a_category_with_one_candidate_is_not_on_the_ballot(pool: PgPool) {
     category(&pool, "music", &["Alice", "Bob"]).await;
     category(&pool, "solo", &["Only"]).await;
-    let rows = orbital::store::award_categories(&pool, open_year(), true)
+    let rows = orbital::store::award_categories(&pool, open_year())
         .await
         .expect("categories");
     let slugs: Vec<&str> = rows.iter().map(|r| r.slug.as_str()).collect();
@@ -232,7 +232,7 @@ async fn a_hidden_entity_is_not_a_candidate(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let rows = orbital::store::award_categories(&pool, open_year(), true)
+    let rows = orbital::store::award_categories(&pool, open_year())
         .await
         .expect("categories");
     assert!(rows.iter().all(|r| r.slug != "music"), "one visible candidate is not a ballot");

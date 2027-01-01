@@ -40,8 +40,6 @@ pub struct AwardQuery {
     pub p: String,
     #[serde(default)]
     pub cast: Option<String>,
-    #[serde(default)]
-    pub adult: Option<String>,
 }
 
 /// The awards open on the cycle in progress (or just closed); `/awards` is that year.
@@ -91,15 +89,13 @@ pub async fn year_page(
     ctx: Ctx,
     PageUser(user): PageUser,
     Path(year): Path<i32>,
-    Query(query): Query<AwardQuery>,
 ) -> PageResult<AwardsTemplate> {
     if !(2000..=2999).contains(&year) {
         return Err(PageError(AppError::NotFound));
     }
     let now = Utc::now();
     let verticals = store::populated_verticals(&st.pool, true).await?;
-    let include_nsfw = query.adult.as_deref() == Some("1");
-    let categories = store::award_categories(&st.pool, year, include_nsfw).await?;
+    let categories = store::award_categories(&st.pool, year).await?;
     let years = store::award_years(&st.pool, crate::awards::default_year(now)).await?;
     let f = flags(year, now);
     let w = crate::awards::window(year);
@@ -131,10 +127,9 @@ pub async fn category_page(
     }
     let now = Utc::now();
     let verticals = store::populated_verticals(&st.pool, true).await?;
-    let include_nsfw = query.adult.as_deref() == Some("1");
-    // The category must exist, have two eligible candidates and (unless adult is opted in) not be
-    // an adult category — the listing query is the same one the year page used.
-    let Some(cat) = store::award_categories(&st.pool, year, include_nsfw)
+    // One surface (D9): the adult category is a category like any other, not a wall. The category
+    // must exist and have two eligible candidates — the listing query the year page used.
+    let Some(cat) = store::award_categories(&st.pool, year)
         .await?
         .into_iter()
         .find(|c| c.slug == category)
@@ -266,7 +261,7 @@ pub async fn cast(
             "ballots for {year} are not open; check /awards (now {open_year})"
         ))));
     }
-    let categories = store::award_categories(&st.pool, year, true).await?;
+    let categories = store::award_categories(&st.pool, year).await?;
     if !categories.iter().any(|c| c.slug == category) {
         return Err(PageError(AppError::NotFound));
     }

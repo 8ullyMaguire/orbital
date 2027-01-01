@@ -2057,7 +2057,6 @@ pub struct AwardCategoryRow {
 pub async fn award_categories(
     pool: &PgPool,
     year: i32,
-    include_nsfw: bool,
 ) -> Result<Vec<AwardCategoryRow>, AppError> {
     let elig = award_rules::ELIGIBILITY;
     let sql = format!(
@@ -2069,13 +2068,11 @@ pub async fn award_categories(
                SELECT count(*) AS candidates FROM entities e
                 WHERE e.category_slug = c.slug AND {elig}
            ) k
-          WHERE (NOT c.nsfw OR $2)
-            AND k.candidates >= 2
+          WHERE k.candidates >= 2
           ORDER BY c.sort, c.label"
     );
     sqlx::query_as::<_, AwardCategoryRow>(&sql)
         .bind(year)
-        .bind(include_nsfw)
         .fetch_all(pool)
         .await
         .map_err(AppError::from)
