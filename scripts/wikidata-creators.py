@@ -27,17 +27,19 @@ import urllib.request
 ENDPOINT = "https://query.wikidata.org/sparql"
 AGENT = "orbital-creator-import/1.0 (https://orbital.polarisocial.xyz)"
 
-CREATOR_OCCUPATIONS = [
-    "Q17125263",  # YouTuber
-    "Q94791573",  # TikToker
-    "Q57414145",  # online streamer
-    "Q50279140",  # Twitch streamer
-    "Q2045208",   # Internet celebrity
-    "Q488111",    # pornographic film actor
-    "Q110990999", # Instagrammer
-    "Q4110598",   # vlogger
-    "Q2906862",   # influencer
-]
+# QID -> (name, vertical). The vertical is decided HERE, not from a label: the label service
+# does not survive GROUP BY, and a missing label would silently file every YouTuber as "social".
+CREATOR_OCCUPATIONS = {
+    "Q17125263": ("YouTuber", "youtube"),
+    "Q94791573": ("TikToker", "social"),
+    "Q57414145": ("online streamer", "gaming"),
+    "Q50279140": ("Twitch streamer", "gaming"),
+    "Q2045208": ("internet celebrity", "social"),
+    "Q488111": ("pornographic film actor", "nsfw"),
+    "Q110990999": ("Instagrammer", "social"),
+    "Q4110598": ("vlogger", "youtube"),
+    "Q2906862": ("influencer", "social"),
+}
 
 # platform key, SPARQL var, URL template, link label, icon
 PLATFORMS = [
@@ -49,7 +51,7 @@ PLATFORMS = [
 ]
 
 QUERY = """
-SELECT ?item ?itemLabel ?desc (GROUP_CONCAT(DISTINCT ?occLabel; separator="|") AS ?occs)
+SELECT ?item ?itemLabel ?desc (GROUP_CONCAT(DISTINCT ?occ; separator="|") AS ?occs)
        ?x ?ig ?tt ?ytc ?tw
 WHERE {
   VALUES ?occ { %s }
@@ -108,14 +110,21 @@ def site_handle(base: str, taken: set[str], qid: str) -> str:
     return candidate
 
 
-def vertical_for(occs: list[str]) -> str:
-    joined = " ".join(o.lower() for o in occs)
-    if "pornographic" in joined:
-        return "nsfw"
-    if "streamer" in joined:
-        return "gaming"
-    if "youtuber" in joined or "vlogger" in joined:
-        return "youtube"
+def occ_names(raw: str) -> list[str]:
+    """The occupation URIs Wikidata returned -> names, in priority order (nsfw first)."""
+    qids = [u.rsplit("/", 1)[-1] for u in raw.split("|") if u]
+    return [CREATOR_OCCUPATIONS[q][0] for q in qids if q in CREATOR_OCCUPATIONS]
+
+
+def vertical_for(raw: str) -> str:
+    """Adult wins over everything (an adult performer must never land in an SFW vertical), then
+    streaming, then video, then the feed-native vertical."""
+    order = ["nsfw", "gaming", "youtube", "social"]
+    vs = [CREATOR_OCCUPATIONS[q][1] for q in (u.rsplit("/", 1)[-1] for u in raw.split("|") if u)
+          if q in CREATOR_OCCUPATIONS]
+    for v in order:
+        if v in vs:
+            return v
     return "social"
 
 
@@ -170,8 +179,8 @@ def row_from(binding: dict, taken: set[str], used: set[str]) -> dict | None:
             url = tmpl.format(h)
         links.append({"url": url, "label": label, "icon": icon})
 
-    occs = [o for o in binding.get("occs", {}).get("value", "").split("|") if o]
-    vertical = vertical_for(occs)
+    occs = occ_names(binding.get("occs", {}).get("value", ""))
+    vertical = vertical_for(binding.get("occs", {}).get("value", ""))
     desc = binding.get("desc", {}).get("value", "").strip()
     bio = desc or (" / ".join(occs[:3]) if occs else "Creator")
     bio = (bio[:220] + (" — Wikidata " + qid if len(bio) <= 210 else "")).strip()

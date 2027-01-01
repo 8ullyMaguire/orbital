@@ -112,3 +112,40 @@ async fn link_budget_orders_failures_then_new_then_clicked(pool: PgPool) {
     let line = coverage.to_string();
     assert!(line.contains("6 total, 2 unchecked (33.33%), 1 failing, 1 clicked"), "{line}");
 }
+
+#[sqlx::test]
+async fn the_checker_walks_links_concurrently_and_records_every_outcome(pool: PgPool) {
+    let uid: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (handle, display_name) VALUES ('link-walk', 'Link Walk') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("a user");
+    for i in 0..20 {
+        sqlx::query("INSERT INTO links (user_id, url, label, position) VALUES ($1, $2, $3, $4)")
+            .bind(uid)
+            .bind(format!("http://127.0.0.1:9/private-{i}"))
+            .bind(format!("p{i}"))
+            .bind(i)
+            .execute(&pool)
+            .await
+            .expect("a link");
+    }
+
+    // 20 links through the concurrent walk: every one is refused by the private-address guard, so
+    // the whole batch lands as skipped — recorded, not punished (fail_count stays 0).
+    let (checked, failing, skipped) = orbital::health::run(&pool, 20).await.expect("the walk");
+    assert_eq!((checked, failing, skipped), (0, 0, 20), "20 private links, 20 skips");
+
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM links WHERE last_checked IS NOT NULL")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(recorded, 20, "every link in the batch was written back");
+    let punished: i64 = sqlx::query_scalar("SELECT count(*) FROM links WHERE fail_count > 0")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(punished, 0, "our own refusal is not the member's failure");
+    assert!(orbital::health::CONCURRENCY > 1, "the walk is not one link at a time");
+}

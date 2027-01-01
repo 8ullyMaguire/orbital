@@ -15,7 +15,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use sqlx::PgPool;
 use url::Url;
 
@@ -182,7 +182,22 @@ pub async fn check_one(client: &reqwest::Client, raw: &str) -> Checked {
     Checked::Failed(0)
 }
 
-/// Walk up to `limit` links, oldest-checked first. Returns (checked, failing, skipped).
+/// How many links are in flight at once. The checker is network-bound: a sequential walk is one
+/// request per round trip, so the night's 500 was 533 days for a single pass over the catalogue.
+/// Eight at a time is the same night's work eight times over, still one HEAD per host per slot.
+pub const CONCURRENCY: usize = 8;
+
+/// What one link's check decided, so the counts do not need the database handle to travel back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Ok,
+    Failed,
+    Skipped,
+}
+
+/// Walk up to `limit` links, oldest-checked first, `CONCURRENCY` at a time. Returns (checked,
+/// failing, skipped). Every outcome is recorded as it lands; a record that fails is an error after
+/// the walk, not a reason to drop the links that already answered.
 pub async fn run(pool: &PgPool, limit: i64) -> Result<(usize, usize, usize)> {
     let client = reqwest::Client::builder()
         .timeout(TIMEOUT)
@@ -191,28 +206,55 @@ pub async fn run(pool: &PgPool, limit: i64) -> Result<(usize, usize, usize)> {
         .build()?;
 
     let links = store::links_to_check(pool, limit).await?;
+    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(CONCURRENCY));
+    let mut set = tokio::task::JoinSet::new();
+
+    for (id, url) in links {
+        let client = client.clone();
+        let pool = pool.clone();
+        let slots = slots.clone();
+        set.spawn(async move {
+            let _slot = slots.acquire_owned().await.expect("the semaphore is never closed");
+            let outcome = match check_one(&client, &url).await {
+                Checked::Ok(code) => {
+                    let recorded = store::record_link_health(&pool, id, Some(code), true).await;
+                    (Outcome::Ok, recorded)
+                }
+                Checked::Failed(code) => {
+                    let recorded = store::record_link_health(&pool, id, Some(code), false).await;
+                    (Outcome::Failed, recorded)
+                }
+                Checked::Skipped(why) => {
+                    // Record the attempt, but do not punish the member for our own refusal.
+                    let recorded = store::record_link_health(&pool, id, None, true).await;
+                    tracing::info!(%url, reason = %why, "link check skipped");
+                    (Outcome::Skipped, recorded)
+                }
+            };
+            outcome
+        });
+    }
+
     let mut checked = 0;
     let mut failing = 0;
     let mut skipped = 0;
-
-    for (id, url) in links {
-        match check_one(&client, &url).await {
-            Checked::Ok(code) => {
-                store::record_link_health(pool, id, Some(code), true).await?;
-                checked += 1;
-            }
-            Checked::Failed(code) => {
-                store::record_link_health(pool, id, Some(code), false).await?;
+    let mut write_error: Option<crate::error::AppError> = None;
+    while let Some(joined) = set.join_next().await {
+        let (outcome, recorded) = joined.context("a link check task panicked")?;
+        if let Err(e) = recorded {
+            write_error.get_or_insert(e);
+        }
+        match outcome {
+            Outcome::Ok => checked += 1,
+            Outcome::Failed => {
                 checked += 1;
                 failing += 1;
             }
-            Checked::Skipped(why) => {
-                // Record the attempt, but do not punish the member for our own refusal.
-                store::record_link_health(pool, id, None, true).await?;
-                tracing::info!(%url, reason = %why, "link check skipped");
-                skipped += 1;
-            }
+            Outcome::Skipped => skipped += 1,
         }
+    }
+    if let Some(e) = write_error {
+        return Err(e.into());
     }
     Ok((checked, failing, skipped))
 }
