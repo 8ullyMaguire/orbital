@@ -317,7 +317,15 @@ async fn main() -> anyhow::Result<()> {
                 let Ok(scenes) = f[2].parse::<f32>() else { continue };
                 rows.push((f[0].to_string(), f[1].to_string(), scenes));
             }
-            let r = orbital::ops::import_costars(&pool, &rows).await?;
+            // Chunked: a whole crawl is ~440k pairs and one ANY($1) over 880k handles is a query
+            // the planner pays for once per call.
+            let mut r = orbital::ops::CostarImport { rows: rows.len() as u64, ..Default::default() };
+            for chunk in rows.chunks(25_000) {
+                let c = orbital::ops::import_costars(&pool, chunk).await?;
+                r.edges += c.edges;
+                r.unknown_handle += c.unknown_handle;
+                r.self_pairs += c.self_pairs;
+            }
             let (edges, members) = orbital::ops::costar_edge_stats(&pool).await?;
             println!(
                 "costars: {} row(s) read, {} edge(s) written, {} unknown handle(s), {} self pair(s); now {} co-star edge(s) over {} entities",
