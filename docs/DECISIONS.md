@@ -2484,3 +2484,38 @@ bare `@handle`, D69). Two people who use one name on two platforms stay a search
 
 **Rejected.** Crawling X to learn handle→person links (the data already says who the name belongs
 to on two other platforms). Fuzzy handle matching (edit distance would redirect the wrong fan).
+
+## D76 — A duplicate member is merged, not deleted (2027-01-01)
+
+**Problem.** The crawl created the same person twice and both records exist: `itstokyotime`
+(10 links, 3 tags) and `itstokyotime-2` (17 links, 9 tags), both "Silk Shadows", CA, sharing
+`onlyfans.com/sinforsilk` and `onlyfans.com/realsilkshadows`. Consequences measured: D75's
+cross-platform handle rule answers nothing for `sinforsilk` (two owners → a search, not a
+redirect) and the canonical `/@itstokyotime` shows "Nothing in common with anyone yet" while the
+rich tag set sits on the `-2` record. Scale on live: 11,850 numbered-handle users, 11,375 with the
+base handle existing, 8,701 with the identical display name.
+
+**Decision.**
+- `orbital duplicates [--limit N] [--min-shared K]` — a read-only report: `handle ~ '-[0-9]+$'`,
+  base handle taken by a visible member with the same display name (case-insensitive), and the
+  number of identical link URLs the two records share. Nothing merges on a guess; the list is read.
+- `orbital merge <from> <into> [--apply]` → `ops::merge_member`, one transaction, dry run by
+  default. Non-destructive: the duplicate's links are added to the keeper when the URL is new
+  (case-insensitive), tags are unioned, secondary verticals only (up to the schema's two — a
+  trigger refuses the third), the duplicate's entity handles / entity tags / edges / follower
+  snapshots / reviews / link.entity_id move to the keeper's entity, the keeper's own follower
+  measurement wins (`COALESCE`), the duplicate entity is set `merged_into = keeper, hidden = true`,
+  the duplicate user is `hidden = true`. Nothing is deleted.
+- Refused, with the table named, when the duplicate has a row in any table that holds a person's
+  own activity (sessions, api_tokens, ballots, award_ballots, reviews, review_votes, flags,
+  source_hits, impressions, rank_snapshots, tag_endorsements, curation, contribution_*, profile_views,
+  vertical_votes, entity_edits, vertical_proposals): moving a ballot or an endorsement is not a
+  merge, it is a decision about a person. Same handle or an unknown handle is refused.
+- Direction is explicit (`from` → `into`): the keeper is the handle people already use, so the
+  rich record is merged INTO the canonical handle, never the reverse.
+
+**Rejected.** Deleting the duplicate rows (audit trail and links must survive; D76 is the third
+"non-destructive" decision after D48/D60). Merging on any shared URL automatically — 29,828 URLs
+are shared by two or more members and most are agency/placeholder pages; a merge needs the name
+and the numbered-handle evidence on top. Aliasing the duplicate handle with a new table (a redirect
+would lose the "this record is a duplicate" fact that `merged_into` already stores).

@@ -84,6 +84,23 @@ enum Cmd {
     Handles,
     /// Fill users.country / entities.country from the bio's "Based in XX." phrase (D71, idempotent).
     Countries,
+    /// List candidate duplicate members: a numbered handle whose base exists with the same name (D76).
+    Duplicates {
+        #[arg(long, default_value_t = 20)]
+        limit: i64,
+        /// Only pairs that share at least this many identical link URLs.
+        #[arg(long, default_value_t = 0)]
+        min_shared: i64,
+    },
+    /// Merge a duplicate member into the canonical record (D76). Reports without writing unless --apply.
+    Merge {
+        /// The duplicate's handle, without the @.
+        from: String,
+        /// The record to keep, without the @.
+        into: String,
+        #[arg(long)]
+        apply: bool,
+    },
     /// Measure follower counts for one platform's queue (D68: bluesky, youtube).
     Followers {
         #[arg(long, default_value = "bluesky")]
@@ -271,6 +288,30 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Catalogue { dry_run, limit } => {
             let pool = db::connect(&cfg).await?;
             orbital::ops::backfill_catalogue(&pool, limit, dry_run).await?;
+        }
+        Cmd::Duplicates { limit, min_shared } => {
+            let pool = db::connect(&cfg).await?;
+            let pairs = orbital::store::duplicate_candidates(&pool, limit, min_shared).await?;
+            println!("{} candidate pair(s) (dup | base | name | links dup/base | tags dup/base | shared urls)", pairs.len());
+            for p in pairs {
+                println!(
+                    "  {} | {} | {} | {}/{} | {}/{} | {} shared link(s)",
+                    p.dup, p.base, p.display_name, p.dup_links, p.base_links, p.dup_tags, p.base_tags, p.shared_urls
+                );
+            }
+        }
+        Cmd::Merge { from, into, apply } => {
+            let pool = db::connect(&cfg).await?;
+            let r = orbital::ops::merge_member(&pool, &from, &into, !apply).await?;
+            println!(
+                "{}merge {} -> {}: links +{}, tags +{}, secondaries +{}, handles moved {}, entity tags +{}, entity {} -> {}",
+                if r.dry_run { "dry-run " } else { "" },
+                r.from, r.into, r.links_added, r.tags_added, r.secondaries_added, r.handles_moved,
+                r.entity_tags_added, r.merged_entity.unwrap_or_else(|| "-".into()), r.keeper_entity.unwrap_or_else(|| "-".into())
+            );
+            if r.dry_run {
+                println!("nothing written; pass --apply to commit");
+            }
         }
         Cmd::Countries => {
             let pool = db::connect(&cfg).await?;

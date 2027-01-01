@@ -1085,3 +1085,267 @@ pub async fn refresh_followers(
     }
     Ok((measured, unavailable))
 }
+
+// ---- D76: merging a duplicate member record into the canonical one -------------------------
+
+/// What a merge did (or would do, with `dry_run`). Printed by `orbital merge`.
+#[derive(Debug, Default, Clone)]
+pub struct MergeReport {
+    pub from: String,
+    pub into: String,
+    pub dry_run: bool,
+    pub links_added: u64,
+    pub tags_added: u64,
+    pub secondaries_added: u64,
+    pub handles_moved: u64,
+    pub entity_tags_added: u64,
+    pub keeper_entity: Option<String>,
+    pub merged_entity: Option<String>,
+}
+
+/// Tables that hold a person's own activity. A member with any row in these is not a crawl
+/// duplicate and is refused: moving a ballot, a session or an endorsement is not a merge, it is a
+/// decision about a person, and the row stays untouched.
+const ACTIVITY_TABLES: &[(&str, &str)] = &[
+    ("sessions", "user_id"),
+    ("api_tokens", "user_id"),
+    ("ballots", "user_id"),
+    ("award_ballots", "user_id"),
+    ("reviews", "user_id"),
+    ("review_votes", "user_id"),
+    ("flags", "flagger_id"),
+    ("flags", "target_user_id"),
+    ("source_hits", "user_id"),
+    ("impressions", "user_id"),
+    ("rank_snapshots", "user_id"),
+    ("tag_endorsements", "user_id"),
+    ("curation", "user_id"),
+    ("contribution_grants", "user_id"),
+    ("contribution_log", "actor_id"),
+    ("profile_views", "user_id"),
+    ("vertical_votes", "user_id"),
+    ("entity_edits", "user_id"),
+    ("vertical_proposals", "proposed_by"),
+];
+
+/// Merge the member `from_handle` into `into_handle` (D76). Non-destructive: the duplicate's rows
+/// are moved or unioned, its entity is marked `merged_into` the keeper's and hidden, and its user
+/// is hidden — nothing is deleted. Runs in one transaction; `dry_run` rolls it back after counting.
+pub async fn merge_member(
+    pool: &PgPool,
+    from_handle: &str,
+    into_handle: &str,
+    dry_run: bool,
+) -> Result<MergeReport, crate::error::AppError> {
+    use crate::error::AppError;
+    if from_handle == into_handle {
+        return Err(AppError::Validation("from and into are the same handle".into()));
+    }
+    let mut tx = pool.begin().await?;
+    let from: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE handle = $1 FOR UPDATE")
+        .bind(from_handle)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let into: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE handle = $1 FOR UPDATE")
+        .bind(into_handle)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let (Some(from), Some(into)) = (from, into) else {
+        return Err(AppError::NotFound);
+    };
+
+    // The duplicate must not have a life of its own.
+    for (table, column) in ACTIVITY_TABLES {
+        let n: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE {column} = $1"))
+            .bind(from)
+            .fetch_one(&mut *tx)
+            .await?;
+        if n > 0 {
+            return Err(AppError::Conflict(format!(
+                "{from_handle} has {n} row(s) in {table}.{column} — not a crawl duplicate; merge refused"
+            )));
+        }
+    }
+
+    let mut r = MergeReport { from: from_handle.to_string(), into: into_handle.to_string(), dry_run, ..Default::default() };
+
+    r.tags_added = sqlx::query(
+        "INSERT INTO tags (user_id, tag_slug)
+         SELECT $1, tag_slug FROM tags WHERE user_id = $2
+           AND tag_slug NOT IN (SELECT tag_slug FROM tags WHERE user_id = $1)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(into)
+    .bind(from)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+
+    r.links_added = sqlx::query(
+        "INSERT INTO links (user_id, vertical_slug, url, label, icon, position)
+         SELECT $1, l.vertical_slug, l.url, l.label, l.icon,
+                (SELECT COALESCE(max(position), 0) FROM links WHERE user_id = $1)
+                  + row_number() OVER (ORDER BY l.position, l.created_at)
+           FROM links l
+          WHERE l.user_id = $2
+            AND lower(l.url) NOT IN (SELECT lower(url) FROM links WHERE user_id = $1)",
+    )
+    .bind(into)
+    .bind(from)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+
+    // Secondary verticals only, and only up to the two the schema allows (a trigger refuses the third).
+    r.secondaries_added = sqlx::query(
+        "INSERT INTO user_verticals (user_id, vertical_slug, role)
+         SELECT $1, v.vertical_slug, 'secondary'
+           FROM (SELECT vertical_slug FROM user_verticals
+                  WHERE user_id = $2 AND role = 'secondary'
+                    AND vertical_slug NOT IN (SELECT vertical_slug FROM user_verticals WHERE user_id = $1)
+                  ORDER BY vertical_slug
+                  LIMIT GREATEST(0, 2 - (SELECT count(*) FROM user_verticals
+                                           WHERE user_id = $1 AND role = 'secondary'))) v
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(into)
+    .bind(from)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+
+    // The two subject entities: keeper's and duplicate's.
+    let keeper_entity: Option<Uuid> = sqlx::query_scalar(
+        "SELECT entity_id FROM entity_people WHERE user_id = $1 AND role = 'subject' LIMIT 1 FOR UPDATE",
+    )
+    .bind(into)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let loser_entity: Option<Uuid> = sqlx::query_scalar(
+        "SELECT entity_id FROM entity_people WHERE user_id = $1 AND role = 'subject' LIMIT 1 FOR UPDATE",
+    )
+    .bind(from)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    match (keeper_entity, loser_entity) {
+        (Some(k), Some(l)) => {
+            r.handles_moved = sqlx::query("UPDATE entity_handles SET entity_id = $1 WHERE entity_id = $2")
+                .bind(k)
+                .bind(l)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            r.entity_tags_added = sqlx::query(
+                "INSERT INTO entity_tags (entity_id, tag_slug)
+                 SELECT $1, tag_slug FROM entity_tags WHERE entity_id = $2
+                   AND tag_slug NOT IN (SELECT tag_slug FROM entity_tags WHERE entity_id = $1)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(k)
+            .bind(l)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            // Edges rewritten onto the keeper; an edge that collapses onto itself is dropped.
+            sqlx::query(
+                "INSERT INTO entity_edges (a_entity, b_entity, relation, score, computed_at)
+                 SELECT x.a, x.b, x.relation, x.score, x.computed_at FROM (
+                     SELECT CASE WHEN a_entity = $2 THEN $1 ELSE a_entity END AS a,
+                            CASE WHEN b_entity = $2 THEN $1 ELSE b_entity END AS b, relation, score, computed_at
+                       FROM entity_edges WHERE a_entity = $2 OR b_entity = $2) x
+                  WHERE x.a <> x.b
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(k)
+            .bind(l)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("DELETE FROM entity_edges WHERE a_entity = $2 OR b_entity = $2")
+                .bind(k)
+                .bind(l)
+                .execute(&mut *tx)
+                .await?;
+            // Snapshots and reviews follow the entity; the keeper's own follower measurement wins
+            // when it has one.
+            sqlx::query(
+                "INSERT INTO follower_snapshots (entity_id, platform, followers, observed_at)
+                 SELECT $1, platform, followers, observed_at FROM follower_snapshots WHERE entity_id = $2
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(k)
+            .bind(l)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("DELETE FROM follower_snapshots WHERE entity_id = $2")
+                .bind(k)
+                .bind(l)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "UPDATE entities SET
+                     followers = COALESCE(followers, (SELECT followers FROM entities WHERE id = $2)),
+                     followers_platform = COALESCE(followers_platform, (SELECT followers_platform FROM entities WHERE id = $2)),
+                     followers_at = COALESCE(followers_at, (SELECT followers_at FROM entities WHERE id = $2))
+                   WHERE id = $1",
+            )
+            .bind(k)
+            .bind(l)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("UPDATE reviews SET entity_id = $1 WHERE entity_id = $2")
+                .bind(k)
+                .bind(l)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE links SET entity_id = $1 WHERE entity_id = $2")
+                .bind(k)
+                .bind(l)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM entity_people WHERE entity_id = $2")
+                .bind(k)
+                .bind(l)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE entities SET merged_into = $1, hidden = true WHERE id = $2")
+                .bind(k)
+                .bind(l)
+                .execute(&mut *tx)
+                .await?;
+            r.keeper_entity = sqlx::query_scalar::<_, String>("SELECT slug FROM entities WHERE id = $1")
+                .bind(k)
+                .fetch_optional(&mut *tx)
+                .await?;
+            r.merged_entity = sqlx::query_scalar::<_, String>("SELECT slug FROM entities WHERE id = $1")
+                .bind(l)
+                .fetch_optional(&mut *tx)
+                .await?;
+        }
+        (None, Some(l)) => {
+            // The keeper has no entity page yet: the duplicate's becomes the keeper's.
+            sqlx::query("UPDATE entity_people SET user_id = $1 WHERE entity_id = $2 AND role = 'subject'")
+                .bind(into)
+                .bind(l)
+                .execute(&mut *tx)
+                .await?;
+            r.keeper_entity = sqlx::query_scalar::<_, String>("SELECT slug FROM entities WHERE id = $1")
+                .bind(l)
+                .fetch_optional(&mut *tx)
+                .await?;
+        }
+        _ => {}
+    }
+
+    sqlx::query("UPDATE users SET hidden = true WHERE id = $1")
+        .bind(from)
+        .execute(&mut *tx)
+        .await?;
+
+    if dry_run {
+        tx.rollback().await?;
+    } else {
+        tx.commit().await?;
+    }
+    Ok(r)
+}

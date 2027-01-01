@@ -2705,6 +2705,57 @@ pub async fn handle_owner(pool: &PgPool, handle: &str) -> Result<Option<String>,
     }
 }
 
+/// A duplicate pair a reader can judge: a numbered handle whose base handle exists, same display
+/// name, and the number of link URLs the two records both list (D76). Reported by `orbital
+/// duplicates`; nothing merges on a guess.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct DuplicatePair {
+    pub dup: String,
+    pub base: String,
+    pub display_name: String,
+    pub dup_links: i64,
+    pub dup_tags: i64,
+    pub base_links: i64,
+    pub base_tags: i64,
+    pub shared_urls: i64,
+}
+
+/// Candidate duplicate members (D76): `handle` ends in `-<n>`, the base handle is taken by another
+/// visible member with the same display name (case-insensitive), and they share at least
+/// `min_shared` identical link URLs. Ordered by shared URLs first.
+pub async fn duplicate_candidates(
+    pool: &PgPool,
+    limit: i64,
+    min_shared: i64,
+) -> Result<Vec<DuplicatePair>, AppError> {
+    Ok(sqlx::query_as::<_, DuplicatePair>(
+        "SELECT u.handle AS dup, b.handle AS base, u.display_name,
+                (SELECT count(*) FROM links l WHERE l.user_id = u.id) AS dup_links,
+                (SELECT count(*) FROM tags t WHERE t.user_id = u.id) AS dup_tags,
+                (SELECT count(*) FROM links l WHERE l.user_id = b.id) AS base_links,
+                (SELECT count(*) FROM tags t WHERE t.user_id = b.id) AS base_tags,
+                (SELECT count(*) FROM (
+                    SELECT lower(url) FROM links WHERE user_id = u.id
+                    INTERSECT
+                    SELECT lower(url) FROM links WHERE user_id = b.id) x) AS shared_urls
+           FROM users u
+           JOIN users b ON b.handle = regexp_replace(u.handle, '-[0-9]+$', '')
+          WHERE u.handle ~ '-[0-9]+$'
+            AND u.hidden = false AND b.hidden = false
+            AND lower(b.display_name) = lower(u.display_name)
+            AND (SELECT count(*) FROM (
+                    SELECT lower(url) FROM links WHERE user_id = u.id
+                    INTERSECT
+                    SELECT lower(url) FROM links WHERE user_id = b.id) x) >= $2
+          ORDER BY shared_urls DESC, u.handle
+          LIMIT $1",
+    )
+    .bind(limit)
+    .bind(min_shared)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// How many creators have a measured follower count at all — the honesty line on the search page.
 pub async fn followers_known(pool: &PgPool) -> Result<i64, AppError> {
     sqlx::query_scalar(
