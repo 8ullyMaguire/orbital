@@ -2158,3 +2158,36 @@ HEAD (env-less 422→400 mapping in `polaris-core`, unrelated — reproduced wit
 Mutations: restoring the `spend()` before the lookup → the repeat test fails with 429
 `retry_after_secs 86399`; never storing `password_hash` → the claim test fails; ignoring
 `detect_vertical` → the omitted-vertical test fails. Live walk in the handoff.
+
+**D64 — A yearly award is voted, not measured; ballots rank, and only the publish instant reveals
+(2027-01-01).** A yearly "best creator per category" built on the ranking the site already computes
+would be a second copy of the most-popular leaderboard — the one thing this directory is about the
+people in it *not* being. So the award is a ballot, not a measurement.
+
+Decision (owner, 2027-01-01): one award year per cycle; per category any visitor ranks 2–10 eligible
+candidates; truncated Borda (position p of L scores L+1−p) yields the full ranking; equal points share
+a rank. One ballot per voter per category per year — keyed to the account when signed in, to the
+hashed visitor cookie otherwise (D28 open contribution). Candidates are a category's visible `person`
+entities; the owner's later rule ("claimed subjects only") is one constant,
+`awards::ELIGIBILITY`. The cycle is calendar data, `awards::window(year)`: vote 1–31 December of the
+year, publish 1 January of the next. **2026 ran late**: the feature shipped after its December, so the
+2026 award votes in January 2027 and publishes 1 February 2027. Standings are rendered only after the
+publish instant; before that the page shows turnout only. `award.vote` is an `open` capability through
+`polaris-authz` and spends a separate `award-vote` bucket (30/hour per client), so a reader voting in
+ten categories is not stopped by the 8-a-day anonymous write budget.
+
+Rejected: traffic-weighted scores (the leaderboard again, and D27 forbids disclosing an instance prior
+at all — the award needs no prior). Plurality ("most votes wins"): it ranks nothing and rewards a
+single organised fanbase. A full ranking of every entity: a category holds thousands, so truncation is
+what a person can actually fill in. Live partial standings: they make a bandwagon out of a ballot box.
+Signed-in-only voting: the site is open-contribution by decision (D28); an award that needs an account
+asks for a registration to express a preference. A per-year admin open/close switch: the calendar
+already says when a year is over. A JSON API and an `/app` tab: not asked for (YAGNI); the pages are
+the surface.
+
+Costs: clearing cookies buys another ballot (the bucket is the guard, not an account wall); a merge
+leaves an entity id that no longer joins and the tally drops it; a published year's titles are the
+catalogue's current titles, not a snapshot — the ranking is frozen because ballots are, the labels are
+not. Gate: `cargo test --test awards` 16 passed, `--test contribution` 14; three mutations each
+reddening their named test (Borda arithmetic, the `can_vote` guard, the publish-only-standings branch);
+live probes in the M12 ledger row.

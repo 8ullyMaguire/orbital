@@ -920,6 +920,30 @@ Invariants the migration must enforce, not the caller (each one has a test that 
 - `merged_into` makes `same_as` non-destructive — a merged entity redirects and its reviews move in
   the same transaction.
 
+## 5c. Yearly creator awards (D64, implemented 2027-01-01)
+
+- Table `award_ballots(year, category_slug, user_id?, visitor_hash?, ranking uuid[], created_at)`
+  (migration 0012). `ranking` is an ordered entity-id list of 2–10 entries; the unique index on
+  `(year, category_slug, coalesce(user_id::text, visitor_hash))` is the one-voter rule; the insert is
+  `ON CONFLICT DO NOTHING` and a `None` return is a 409.
+- Eligibility is one constant, `awards::ELIGIBILITY`: `e.kind = 'person' AND e.hidden = false AND
+  e.merged_into IS NULL`, interpolated into the category count, the candidate search and the slug
+  resolution. A category is listed only with ≥ 2 eligible candidates.
+- The cycle is data, `awards::window(year)`: default vote 1–31 December of the year, publish 1 January
+  of the next year. **2026 ran late** (owner, 2027-01-01): vote 1–31 January 2027, publish 1 February
+  2027. `awards::phase` is Upcoming / Open / Counting / Published; ballots are accepted only while
+  `Open`, and standings render only while `Published`. `/awards` opens on the first year whose results
+  are not yet published (`awards::default_year`).
+- Tally (truncated Borda): `sum(array_length(ranking,1) + 1 - position)`, ordered by points desc,
+  first-place count desc, ballots-ranking-it desc, slug asc; equal points share a `rank()`. No query
+  in the award path reads `source_hits`, `profile_views` or `impressions` (a source test keeps it).
+- Capability `award.vote` (default `open`) through `polaris-authz`; bucket class `award-vote`
+  (30/hour per client) through `polaris-ratelimit`; every cast and every conflict writes a
+  `contribution_log` row with action `award.vote`.
+- Routes: `GET /awards` (303 → the open cycle's year), `GET /awards/{year}`,
+  `GET|POST /awards/{year}/{category}`. The ballot is built with links (`?p=slug1,slug2`), no JS; the
+  form posts one field `ranking=slug,slug,…`.
+
 ## 6. Verification
 
 - Unit: slug/handle normalisation, ranking maths (including the zero case),

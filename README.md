@@ -340,6 +340,16 @@ appear in a leaderboard, a search result, a feed or the sitemap. A member with a
 SFW primary and an adult secondary still ranks on their SFW vertical — their SFW
 card simply says nothing about the other listing.
 
+## Yearly awards (D64)
+
+`/awards` redirects to the cycle in progress; `/awards/{year}` lists every category with two or more
+eligible candidates; `/awards/{year}/{category}` builds a ranked ballot (2–10 candidates, best first)
+without JavaScript and publishes the truncated-Borda ranking once the cycle's publish instant has
+passed. One ballot per voter per category per year — account when signed in, hashed visitor cookie
+otherwise. Voting is 1–31 December of the award year and results publish 1 January; the **2026 award
+ran late** (vote 1–31 January 2027, publish 1 February 2027). No traffic count feeds the ranking.
+Writes go through the `award.vote` capability (default `open`) and the `award-vote` rate-limit bucket.
+
 ## Licence
 
 MIT.
