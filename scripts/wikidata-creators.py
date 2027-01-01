@@ -229,11 +229,13 @@ def main() -> None:
         offset += args.page
         time.sleep(1)
 
+    # No header row and \n line ends: this is the file build.py writes and import.sql \copy's,
+    # which does not take a HEADER option.
     cols = ["handle", "display_name", "bio", "accent", "avatar_url", "vertical", "tags", "links"]
     with open(args.out, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=cols)
-        w.writeheader()
-        w.writerows(rows)
+        w = csv.writer(f, lineterminator="\n")
+        for r in rows:
+            w.writerow([r[c] for c in cols])
     by_vertical: dict[str, int] = {}
     for r in rows:
         by_vertical[r["vertical"]] = by_vertical.get(r["vertical"], 0) + 1

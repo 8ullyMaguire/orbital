@@ -2191,3 +2191,79 @@ catalogue's current titles, not a snapshot — the ranking is frozen because bal
 not. Gate: `cargo test --test awards` 16 passed, `--test contribution` 14; three mutations each
 reddening their named test (Borda arithmetic, the `can_vote` guard, the publish-only-standings branch);
 live probes in the M12 ledger row.
+
+---
+
+## D65 — A pasted profile link finds the person (2027-01-01)
+
+**Problem.** A directory of creators is asked "is X on here?" in the one form a visitor already
+holds: a link to the person's profile on whichever platform they were just on. The search box
+understood a name, a site handle and a tag; a pasted profile URL searched for the literal text and
+found nothing.
+
+**Decision.** `src/social.rs` parses a URL on a known platform to `(platform, handle)`: a registry of
+38 host suffixes and a per-platform path rule (X `/<handle>`, TikTok `/@handle`, YouTube
+`/@handle` | `/channel/UC…` | `/c/x` | `/user/x`, Reddit `/u/<handle>`, Bluesky `/profile/<handle>`,
+ManyVids `/Profile/<id>`, …), with one shared route-word list so `/home`, `/p/<id>`, `/status/<n>`,
+`/r/<sub>`, `/watch` and a video link yield no identity at all. `entity_handles` (migration 0013,
+PK `(platform, handle)`) maps an identity to an entity; `orbital handles` rebuilds it from every
+member's links and every entity's `url:` canonical key (derived data, idempotent, 500-row inserts).
+`GET /search?q=<profile link>` resolves through the same parser and 303s to `/@{member}` when the
+handle is indexed; a link that is not a profile stays an ordinary search and is not recorded as a
+search gap.
+
+**Rejected.** Matching `links.url LIKE '%…%'`: no usable index over 276k rows, and every spelling of
+a host (`www.`, `m.`, `x.com` vs `twitter.com`, case) would need its own pattern. A separate `/find`
+page: a second surface doing what the search box can do. Storing the URL list per entity: that is
+what `links` already is — the table is the *normalised* key, not a copy. Auto-creating an entity
+from an unindexed link: a plausible wrong person is worse than "not found".
+
+**Costs.** One canonical platform per host pair (`x.com` and `twitter.com` are one platform); story/
+reel/playlist URLs are ordinary searches; a re-run never reassigns a handle that already has an owner.
+
+## D66 — The award ballot is a dealt hand, not a search (2027-01-01)
+
+**Problem.** D64's ballot put a search box in front of a category that holds 44,579 entities. A
+reader had to already know whom to rank, and the list behind the box (titles in order) is a
+shortlist decided by the catalogue, not by the voter. With so many entries the vote was not a vote.
+
+**Decision.** Each voter is dealt a hand: `HAND_SIZE` (= `MAX_RANKED` = 10) eligible candidates from
+the category, ordered by `md5(seed || ':' || e.id)` where `seed = hand_seed(year, category, voter,
+deal)` and the voter is `u:<user id>` (signed in) or `v:<visitor hash>` (D28) — the same identity the
+one-ballot rule uses. The page shows the ten and nothing else; the voter ranks 2–10 of them (Borda
+tally unchanged); `?d=n` deals another ten up to `MAX_DEAL` (10). The POST carries the deal number
+and the server recomputes that hand, refusing any slug outside it — the category is the pool of
+possible hands, never the pool of votable candidates. `store::ballot_candidates` and its `q`
+parameter are gone; the template has no search form.
+
+**Rejected.** The search ballot (does not scale, and the list decides who can be voted for).
+Nominations then a shortlist then a vote: two phases, a curation surface and an editor for a cycle
+that closes in a month. Pairwise/ELO: needs orders of magnitude more ballots than a category will see
+and produces a number nobody can read. An editor shortlist: the honest version of "popularity", and
+it puts the operator's taste in the award.
+
+**Costs.** With few ballots the tally is a sample — a candidate is ranked only if the hash put them
+on someone's hand; the more ballots, the truer the ranking (the published page shows the ballot
+count beside it). A voter who knows nobody on the hand skips rather than searches, which is the
+intended behaviour.
+
+## D67 — Wikidata fills the empty categories (2027-01-01)
+
+**Problem.** Measured live: 44,579 of 44,581 entities in one category (`nsfw`), `gaming` 2, the
+other eight 0. Every per-category surface — the awards first of all — was a single bucket.
+
+**Decision.** `scripts/wikidata-creators.py` asks Wikidata (CC0) for humans with a creator occupation
+(YouTuber, TikToker, online/Twitch streamer, Internet celebrity, vlogger, influencer, Instagrammer,
+pornographic film actor) and at least one handle on X/Instagram/TikTok/YouTube/Twitch — 14,378 people
+— and writes the SAME staging CSV the stash-box pipeline does, so `import.sql` loads it unchanged.
+Vertical by occupation: pornographic → `nsfw`, streamer → `gaming`, YouTuber/vlogger → `youtube`,
+everything else → the new `social` vertical (migration 0014, `Social Creators`, sort 95, `camera`),
+which `populated_verticals` keeps out of the nav until it has members. `orbital catalogue` then
+`orbital handles` after the import, so each new member has an entity (category from their vertical)
+and their handles are searchable by URL the same day. The QID is kept in the bio: an edit on
+Wikidata is traceable.
+
+**Rejected.** Crawling creator listicles and directory sites: robots/ToS, unverifiable facts, and a
+rate-limit scramble for data Wikidata already encodes. Names without handles: the handle is the
+identity — a person with no profile link is a name the site cannot check. Filing feed-native
+creators under YouTubers: a label that is wrong on every profile it touches.
