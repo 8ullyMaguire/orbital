@@ -748,22 +748,27 @@ pub async fn similar_members(
                           WHERE df.df >= $3 AND df.df >= pop.n * $4),
               seed AS (SELECT d.tag_slug, d.df FROM df d
                          JOIN tags t ON t.tag_slug = d.tag_slug AND t.user_id = $1
-                        WHERE d.tag_slug NOT IN (SELECT tag_slug FROM boiler))
+                        WHERE d.tag_slug NOT IN (SELECT tag_slug FROM boiler)),
+              mine AS (SELECT entity_id FROM entity_people
+                        WHERE user_id = $1 AND role = 'subject' LIMIT 1),
+              -- D77: the seed's own co-star edges, read once (an index scan on a_entity and one on
+              -- b_entity). A correlated subquery per candidate ran 3,634 times and took 14.2 s.
+              costar AS (SELECT CASE WHEN e.a_entity = m.entity_id THEN e.b_entity ELSE e.a_entity END AS entity_id,
+                                e.score
+                           FROM entity_edges e CROSS JOIN mine m
+                          WHERE e.relation = 'related'
+                            AND (e.a_entity = m.entity_id OR e.b_entity = m.entity_id)),
+              subj AS (SELECT DISTINCT ON (user_id) user_id, entity_id FROM entity_people
+                        WHERE role = 'subject' ORDER BY user_id, entity_id)
          SELECT u.id, u.handle, u.display_name,
                 array_agg(s.tag_slug ORDER BY ln(pop.n / s.df) DESC, s.tag_slug) AS shared_tags,
                 sum(ln(pop.n / s.df))::float8 AS overlap,
-                -- D77 tie-break: of the members who share the same evidence tags, the ones who have
-                -- actually worked with the seed come first (120 members tie at 11.4 on her tags).
-                (SELECT round(e.score)::bigint FROM entity_edges e
-                  WHERE e.relation = 'related'
-                    AND ((e.a_entity = (SELECT entity_id FROM entity_people WHERE user_id = $1 AND role = 'subject' LIMIT 1)
-                          AND e.b_entity = (SELECT entity_id FROM entity_people WHERE user_id = u.id AND role = 'subject' LIMIT 1))
-                      OR (e.b_entity = (SELECT entity_id FROM entity_people WHERE user_id = $1 AND role = 'subject' LIMIT 1)
-                          AND e.a_entity = (SELECT entity_id FROM entity_people WHERE user_id = u.id AND role = 'subject' LIMIT 1)))
-                  LIMIT 1) AS costars
+                round(max(cs.score))::bigint AS costars
            FROM seed s
            JOIN tags t ON t.tag_slug = s.tag_slug AND t.user_id <> $1
            JOIN users u ON u.id = t.user_id AND u.hidden = false
+           LEFT JOIN subj sub ON sub.user_id = u.id
+           LEFT JOIN costar cs ON cs.entity_id = sub.entity_id
            CROSS JOIN pop
           GROUP BY u.id, u.handle, u.display_name
           ORDER BY overlap DESC, costars DESC NULLS LAST, u.handle
