@@ -29,6 +29,7 @@ pub mod exposure;
 pub mod floors;
 pub mod eval;
 pub mod shelf;
+pub mod social;
 pub mod taste;
 pub mod store;
 pub mod text;

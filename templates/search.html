@@ -6,7 +6,7 @@
 <section class="wrap section">
   <h1 class="h-sm">Search the directory</h1>
   <form class="searchrow" action="/search" method="get" role="search">
-    <input type="search" name="q" value="{{ q }}" placeholder="Name, handle, tag, or site" aria-label="Search" autofocus>
+    <input type="search" name="q" value="{{ q }}" placeholder="Name, handle, tag, or a profile link" aria-label="Search" autofocus>
     {% if adult %}<input type="hidden" name="adult" value="1">{% endif %}
     <button class="btn" type="submit">Search</button>
   </form>

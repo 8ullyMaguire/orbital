@@ -859,17 +859,27 @@ pub async fn search(
     ctx: Ctx,
     PageUser(user): PageUser,
     Query(q): Query<SearchQuery>,
-) -> PageResult<SearchTemplate> {
+) -> Result<Response, PageError> {
     let now = Utc::now();
     let verticals = store::populated_verticals(&st.pool, true).await?;
     let query = q.q.trim().to_string();
+    // A pasted profile link names a person outright (D65): no ranking, no guessing — the search
+    // box accepts a link from any indexed platform and lands on the member's page.
+    let social = crate::social::parse(&query);
+    if let Some(id) = &social {
+        if let Some(hit) = store::entity_by_handle(&st.pool, id.platform, &id.handle).await? {
+            if !hit.user_handle.is_empty() {
+                return Ok(Redirect::to(&format!("/@{}", hit.user_handle)).into_response());
+            }
+        }
+    }
     let q_encoded = crate::render::urlencode(&query);
     let (members, mut tags) = if query.is_empty() {
         (Vec::new(), Vec::new())
     } else {
         store::search(&st.pool, &query, q.adult).await?
     };
-    if members.is_empty() && !query.is_empty() {
+    if members.is_empty() && !query.is_empty() && social.is_none() {
         // A clue, not a person: a recording failure must never break a read.
         let _ = store::record_search_gap(&st.pool, &query).await;
     }
@@ -919,7 +929,8 @@ pub async fn search(
         entities,
         tags: tag_rows,
         quick,
-    })
+    }
+    .into_response())
 }
 
 // ------------------------------------------------------------------ ring

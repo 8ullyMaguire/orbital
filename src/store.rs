@@ -2236,3 +2236,98 @@ pub async fn award_ranking(
             .collect(),
     ))
 }
+
+// ---- platform handles (D65) ----------------------------------------------------------------
+
+/// One entity a (platform, handle) resolves to, with the member page it can be shown as.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct HandleMatch {
+    pub entity_id: Uuid,
+    pub slug: String,
+    pub title: String,
+    pub user_handle: String,
+    pub category_label: String,
+}
+
+/// Record that `entity_id` is `handle` on `platform`. Returns whether the row is new; an existing
+/// row belongs to whoever was found first and is not reassigned by a re-run.
+pub async fn put_entity_handle(
+    pool: &PgPool,
+    entity_id: Uuid,
+    platform: &str,
+    handle: &str,
+) -> Result<bool, AppError> {
+    let hit = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO entity_handles (entity_id, platform, handle) VALUES ($1, $2, $3)
+         ON CONFLICT (platform, handle) DO NOTHING RETURNING entity_id",
+    )
+    .bind(entity_id)
+    .bind(platform)
+    .bind(handle)
+    .fetch_optional(pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(hit.is_some())
+}
+
+/// The person a pasted profile link names. Every side of the lookup uses `social::parse`, so the
+/// handle stored from a member's links and the one a reader pastes are the same string.
+pub async fn entity_by_handle(
+    pool: &PgPool,
+    platform: &str,
+    handle: &str,
+) -> Result<Option<HandleMatch>, AppError> {
+    sqlx::query_as::<_, HandleMatch>(
+        "SELECT e.id AS entity_id, e.slug, e.title,
+                COALESCE((SELECT u.handle FROM entity_people ep JOIN users u ON u.id = ep.user_id
+                          WHERE ep.entity_id = e.id AND ep.role = 'subject'
+                          ORDER BY u.created_at LIMIT 1), '') AS user_handle,
+                COALESCE(c.label, 'Catalogue') AS category_label
+           FROM entity_handles h
+           JOIN entities e ON e.id = h.entity_id
+           LEFT JOIN categories c ON c.slug = e.category_slug
+          WHERE h.platform = $1 AND h.handle = $2
+            AND e.hidden = false AND e.merged_into IS NULL
+          LIMIT 1",
+    )
+    .bind(platform)
+    .bind(handle)
+    .fetch_optional(pool)
+    .await
+    .map_err(AppError::from)
+}
+
+/// Every (entity, url) pair the handle index is built from: the links of each entity's member
+/// shells, and the canonical key when the entity itself was created from a URL.
+pub async fn handle_sources(pool: &PgPool) -> Result<Vec<(Uuid, String)>, AppError> {
+    sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT ep.entity_id, l.url
+           FROM links l
+           JOIN entity_people ep ON ep.user_id = l.user_id AND ep.role = 'subject'
+          WHERE l.hidden = false
+         UNION
+         SELECT e.id, substr(e.canonical_key, 5)
+           FROM entities e
+          WHERE e.canonical_key LIKE 'url:%'",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(AppError::from)
+}
+
+/// Bulk insert in chunks: the backfill reads a quarter of a million links, and one round trip per
+/// row is minutes of waiting for the same answer.
+pub async fn put_entity_handles(pool: &PgPool, rows: &[(Uuid, String, String)]) -> Result<i64, AppError> {
+    let mut inserted = 0i64;
+    for chunk in rows.chunks(500) {
+        let mut qb: sqlx::QueryBuilder<sqlx::Postgres> = sqlx::QueryBuilder::new(
+            "INSERT INTO entity_handles (entity_id, platform, handle) ",
+        );
+        qb.push_values(chunk, |mut b, (entity_id, platform, handle)| {
+            b.push_bind(*entity_id).push_bind(platform).push_bind(handle);
+        });
+        qb.push(" ON CONFLICT (platform, handle) DO NOTHING");
+        inserted += qb.build().execute(pool).await.map_err(AppError::from)?.rows_affected() as i64;
+    }
+    Ok(inserted)
+}

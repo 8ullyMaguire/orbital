@@ -986,3 +986,22 @@ pub async fn modlog(
     println!("{} row(s)", rows.len());
     Ok(())
 }
+
+/// Index the platform handles a pasted profile link names (D65). Derived data: rebuilt from links
+/// and entity canonical keys, idempotent, and silent about URLs that name no profile on a known
+/// platform. Returns (source urls, profile urls, new handle rows).
+pub async fn backfill_entity_handles(
+    pool: &PgPool,
+) -> anyhow::Result<(usize, usize, usize)> {
+    let sources = crate::store::handle_sources(pool).await?;
+    let total = sources.len();
+    let mut rows: Vec<(Uuid, String, String)> = Vec::with_capacity(total);
+    for (entity_id, url) in &sources {
+        if let Some(id) = crate::social::parse(url) {
+            rows.push((*entity_id, id.platform.to_string(), id.handle));
+        }
+    }
+    let parsed = rows.len();
+    let inserted = crate::store::put_entity_handles(pool, &rows).await? as usize;
+    Ok((total, parsed, inserted))
+}

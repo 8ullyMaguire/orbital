@@ -80,6 +80,8 @@ enum Cmd {
         #[arg(long)]
         limit: Option<i64>,
     },
+    /// Index the platform handles a pasted profile link resolves to (D65, derived, idempotent).
+    Handles,
     /// Print the 30-day claim conversion snapshot that gates new imports (M3b).
     Claims {
         /// Window in days. Defaults to 30.
@@ -257,6 +259,11 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Catalogue { dry_run, limit } => {
             let pool = db::connect(&cfg).await?;
             orbital::ops::backfill_catalogue(&pool, limit, dry_run).await?;
+        }
+        Cmd::Handles => {
+            let pool = db::connect(&cfg).await?;
+            let (sources, parsed, inserted) = orbital::ops::backfill_entity_handles(&pool).await?;
+            println!("handles: {sources} source url(s), {parsed} profile(s), {inserted} new row(s)");
         }
         Cmd::Claims { days } => {
             let pool = db::connect(&cfg).await?;
