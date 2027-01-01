@@ -209,6 +209,40 @@ RandomizedDelaySec=1800
 [Install]
 WantedBy=timers.target
 UNIT
+# D68: follower counts change on the creators' platforms, not here, so a weekly sweep keeps the
+# `followers` floor from going stale. Both sources are anonymous; the queue is the entities whose
+# last attempt is a week old or never happened, so a night's 400 + 400 is a rolling refresh.
+cat > "$HOME/.config/systemd/user/orbital-followers.service" <<'UNIT'
+[Unit]
+Description=Orbital — measure follower counts on Bluesky and YouTube
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/personal/documents/code/rust/orbital
+EnvironmentFile=%h/.config/systemd/user/orbital-db.env
+EnvironmentFile=%h/.config/systemd/user/orbital-app.env
+ExecStart=%h/.cargo-target/orbital/release/orbital followers --platform bluesky --limit 1500
+ExecStart=%h/.cargo-target/orbital/release/orbital followers --platform youtube --limit 1500
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+UNIT
+
+cat > "$HOME/.config/systemd/user/orbital-followers.timer" <<'UNIT'
+[Unit]
+Description=Weekly Orbital follower sweep
+
+[Timer]
+OnCalendar=Thu 03:30:00
+Persistent=true
+RandomizedDelaySec=1800
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 # Nightly dump, and a restore test that proves the dump is a backup rather than a file. The test
 # runs monthly, not nightly: it drops and recreates a scratch database, and that is not a thing to
 # do while somebody is using the machine.
@@ -375,7 +409,7 @@ WantedBy=timers.target
 UNIT
 
 systemctl --user daemon-reload
-systemctl --user enable --now orbital-enrich-retry.timer orbital-checklinks.timer orbital-backup.timer orbital-restore-test.timer orbital-prune.timer orbital-snapshot.timer orbital-metadata.timer orbital-uptime.timer orbital-creators.timer
+systemctl --user enable --now orbital-enrich-retry.timer orbital-checklinks.timer orbital-followers.timer orbital-backup.timer orbital-restore-test.timer orbital-prune.timer orbital-snapshot.timer orbital-metadata.timer orbital-uptime.timer orbital-creators.timer
 echo "units written; checklinks, backup, restore-test, prune, snapshot, metadata and uptime timers enabled"
 REMOTE
 
