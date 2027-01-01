@@ -2575,3 +2575,10 @@ break the tie alphabetically (addictedtoavery, aintchukash …). `store::similar
 `overlap DESC, costars DESC NULLS LAST, handle`; the sidebar sentence appends "· 12 scenes together"
 when there is an edge. Test `a_co_star_breaks_a_tag_tie_and_the_sidebar_says_so` proves the
 co-star sorts above an alphabetically earlier twin with the same tags.
+
+**Perf (the tie-break's own lesson).** The first version read the co-star score through a correlated
+subquery in the SELECT list; on her profile the candidate set is 3,634 members (any of sextpanther
+851, throne 1,613, loyalfans 2,053), so it ran 3,634 times and took 14.2 s (`EXPLAIN ANALYZE`:
+974k buffer hits on `entity_people`, 1.97M on `entity_edges`). Rewritten as one `costar` CTE read
+from `a_entity` and `b_entity` of the seed, a `subj` CTE (`DISTINCT ON (user_id)`) and a
+`LEFT JOIN`: 422 ms measured, profile page 1.4–1.8 s, `/api/v1/members/{handle}/similar` 0.31 s.
