@@ -1365,7 +1365,7 @@ pub async fn merge_member(
     .execute(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM impressions WHERE user_id = $2").bind(into).bind(from).execute(&mut *tx).await?;
-    sqlx::query(
+    r.observations_moved += sqlx::query(
         "INSERT INTO profile_views (user_id, session_hash, vertical_context, view_date, created_at)
          SELECT $1, session_hash, vertical_context, view_date, created_at FROM profile_views WHERE user_id = $2
          ON CONFLICT DO NOTHING",
@@ -1373,7 +1373,8 @@ pub async fn merge_member(
     .bind(into)
     .bind(from)
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
     sqlx::query("DELETE FROM profile_views WHERE user_id = $2").bind(into).bind(from).execute(&mut *tx).await?;
 
     sqlx::query("UPDATE users SET hidden = true WHERE id = $1")
