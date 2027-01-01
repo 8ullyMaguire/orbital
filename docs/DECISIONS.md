@@ -2433,3 +2433,50 @@ member whose links point at onlyfans.com — that was never a useful filter).
 Rewriting the canonical comparison into an indexed column (a migration plus a backfill of 306k rows
 for a branch reached only by pasted URLs, which D65 already resolves to `/@member` before the
 query). Dropping the link branch entirely (a pasted non-profile URL still finds the member).
+
+## D74 — Similar members: boilerplate is not evidence, and the list is one query (2027-01-01)
+
+**Problem.** The sidebar on every profile ("People like <first name>", D48/D49) was degenerate and
+slow. On `/@itstokyotime` (X @SINFORSILK, onlyfans/sinforsilk) all five rows said
+"shares onlyfans, instagram, performer" — the tags 31,000–46,000 members carry. And it computed
+that by loading **all 62,315 members with full statistics** (`store::all_members`) and, for the
+vertical ring, `vertical_members` (50,988 members in nsfw) on every profile view — most of the 7 s
+the page took.
+
+**Decision.**
+- `neighbours::BOILERPLATE_DF = 1000`: a tag a thousand members or more carry is boilerplate and is
+  dropped from both sides before any overlap is scored (12 tags on live today, starting at performer
+  46,250). The threshold is absolute, not a share of the pool, so a small pool cannot turn every tag
+  into boilerplate; the number has one home.
+- `store::similar_members(pool, user_id, limit)` — one SQL query: df per tag over visible members,
+  seed = the member's rare tags, weight `ln(population / df)`, tie by handle, `shared_tags` ordered
+  by rarity. The three reasons (no tags / nothing shared / alone) are decided in the same call from
+  the same numbers, and are the same sentences.
+- `/api/v1/members/{handle}/similar` and the profile sidebar both read it; `neighbours::similar`
+  (pure, tested) applies the same floor.
+- Rings: `store::ring_candidates(pool, Option<vertical>)` returns id, handle, name, tags, verticals
+  only; `ranking::ring` / `ranking::neighbours` became generic over `RingItem`, implemented for
+  `MemberStat` and `RingCandidate` — one formula, no statistics loaded for the ring.
+
+**Measured.** Profile page and similar list on live after deploy reported in the next reply;
+test `--test similar` 3 passed (boilerplate ignored when 1,000 members carry it, the two reasons,
+the page says "shares loyalfans, sextpanther" and never "shares onlyfans").
+
+**Rejected.** Ranking by raw overlap counts (that is what produced the five identical reasons).
+A share-of-pool threshold (any small directory turns all its tags into boilerplate). Deleting the
+list (a brand new surface is not a regression; it needs evidence, which is what the floor gives).
+
+## D75 — A handle known on another platform finds the same person (2027-01-01)
+
+**Problem.** `https://x.com/SINFORSILK` returned 200 (a plain text search that found nothing):
+`entity_handles` has `onlyfans|sinforsilk`, `loyalfans|sinforsilk`, `instagram|sinforsilk.now`,
+but no `x|sinforsilk`. The member's own X links are three other names (itstokyotime,
+seriouslysilk, succumtosilk).
+
+**Decision.** After the exact (platform, handle) lookup misses, the search box retries the handle
+across every platform and redirects when it resolves to exactly one member (the same rule as the
+bare `@handle`, D69). Two people who use one name on two platforms stay a search: no guess.
+`/api/v1/search` is unaffected — it never redirected.
+
+**Rejected.** Crawling X to learn handle→person links (the data already says who the name belongs
+to on two other platforms). Fuzzy handle matching (edit distance would redirect the wrong fan).

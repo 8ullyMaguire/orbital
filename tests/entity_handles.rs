@@ -202,3 +202,46 @@ async fn a_category_and_a_follower_floor_alone_list_people(pool: PgPool) {
     assert!(body.contains("5000 followers") || body.contains("5000"), "the count is printed");
     assert!(body.contains("top "), "the rank badge is printed for a cohort big enough");
 }
+
+/// D75: a handle known on another platform is the same name. `x.com/SINFORSILK` lands on the member
+/// whose onlyfans and loyalfans are sinforsilk — and a handle two people use on two platforms does
+/// not redirect anyone.
+#[sqlx::test]
+async fn a_handle_known_on_another_platform_still_finds_the_person(pool: PgPool) {
+    let entity = creator(
+        &pool,
+        "tokyo",
+        &["https://onlyfans.com/sinforsilk", "https://www.loyalfans.com/sinforsilk"],
+    )
+    .await;
+    orbital::store::put_entity_handle(&pool, entity, "onlyfans", "sinforsilk")
+        .await
+        .expect("handle");
+    orbital::store::put_entity_handle(&pool, entity, "loyalfans", "sinforsilk")
+        .await
+        .expect("handle");
+    let app = app(pool.clone()).await;
+
+    // The X handle is not indexed at all; the name is.
+    for link in [
+        "/search?q=https%3A%2F%2Fx.com%2FSINFORSILK",
+        "/search?q=x.com%2Fsinforsilk",
+    ] {
+        let (status, _, location) = get(&app, link).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{link}");
+        assert_eq!(location.as_deref(), Some("/@tokyo"), "{link}");
+    }
+
+    // Two different people who use the same name on two platforms: no guess.
+    let other = creator(&pool, "other", &["https://onlyfans.com/twinshare"]).await;
+    orbital::store::put_entity_handle(&pool, other, "onlyfans", "twinshare")
+        .await
+        .expect("handle");
+    let third = creator(&pool, "third", &["https://instagram.com/twinshare"]).await;
+    orbital::store::put_entity_handle(&pool, third, "instagram", "twinshare")
+        .await
+        .expect("handle");
+    let (status, _, location) = get(&app, "/search?q=https%3A%2F%2Fx.com%2Ftwinshare").await;
+    assert_eq!(status, StatusCode::OK, "an ambiguous handle is a search, not a redirect");
+    assert!(location.is_none());
+}

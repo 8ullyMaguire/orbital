@@ -15,7 +15,7 @@ use crate::html::{avatar, icon_svg, SITE_NAME};
 use commons_feed::{FeedEntry, FeedMeta};
 
 use crate::models::{MemberStat, User};
-use crate::ranking;
+use crate::ranking::{self, RingItem};
 use crate::render::*;
 use crate::store;
 use crate::text::{first_line, normalise_handle};
@@ -635,8 +635,9 @@ pub async fn profile(
         })
         .collect();
 
-    // Similar profiles: same formula as the spec, computed here from tag sets.
-    let all = store::all_members(&st.pool, true).await?;
+    // D74: the sidebar is one SQL query with a boilerplate floor, not all 62k members scored in
+    // Rust on every profile view. "Shared tags, not paid placement" is still the promise: a tag a
+    // thousand members carry is not evidence and is dropped from both sides.
     let owner_tags = store::tags_of(&st.pool, owner.id).await?;
     // Reading a profile is the strongest passive signal we take: +0.15 per tag it carries, capped.
     let signal: Vec<(String, f64)> = owner_tags
@@ -646,28 +647,17 @@ pub async fn profile(
     if let Err(e) = crate::prefs::visit(&st.pool, &vid, &signal).await {
         tracing::warn!(error = %e, "profile view not recorded");
     }
-    // The sidebar's promise, on the page: "shared tags, not paid placement". It is now the tag-overlap
-    // neighbourhood (D49) rather than a blend that also weighed hub tags and recency — a list that says it is
-    // about shared tags should be about shared tags. Pool-level rarity is live here (D48): a tag two people carry
-    // counts for more than one everybody carries, and this surface is new, so there is no previous order to
-    // regress behind an eval gate.
-    let owner_stat = all
+    let (hood_rows, hood_reason) = store::similar_members(&st.pool, owner.id, 5).await?;
+    let hood_ids: Vec<uuid::Uuid> = hood_rows.iter().map(|r| r.id).collect();
+    let hood_stats = store::member_stats_by_ids(&st.pool, None, &hood_ids).await?;
+    let similar: Vec<MemberCard> = hood_rows
         .iter()
-        .find(|m| m.id == owner.id)
-        .cloned()
-        .unwrap_or_else(|| stat.clone());
-    let hood = crate::neighbours::similar(&all, &owner_stat, 5);
-    let similar: Vec<MemberCard> = hood
-        .members
-        .iter()
-        .filter_map(|n| all.iter().find(|m| m.handle == n.handle))
+        .filter_map(|r| hood_stats.iter().find(|m| m.id == r.id))
         .map(|m| {
+            let row = hood_rows.iter().find(|r| r.id == m.id);
             let mut c = card(m, &ctx.base, 0, StatMode::Similar, now);
-            let tags: Vec<String> = hood
-                .members
-                .iter()
-                .find(|n| n.handle == m.handle)
-                .map(|n| n.shared_tags.iter().take(3).cloned().collect())
+            let tags: Vec<String> = row
+                .map(|r| r.shared_tags.iter().take(3).cloned().collect())
                 .unwrap_or_default();
             c.why = format!("shares {}", tags.join(", "));
             // The sidebar's contribution to "how do people find you" rides on the link, or the click is
@@ -676,7 +666,7 @@ pub async fn profile(
             c
         })
         .collect();
-    let similar_reason = if similar.is_empty() { hood.reason.sentence().to_string() } else { String::new() };
+    let similar_reason = if similar.is_empty() { hood_reason.sentence().to_string() } else { String::new() };
 
     // Rings: the primary vertical's ring, then the global one.
     let mut rings: Vec<Ring> = Vec::new();
@@ -687,36 +677,30 @@ pub async fn profile(
     };
     let day = now.timestamp() / 86_400;
     if let Some(p) = &primary {
-        let members: Vec<MemberStat> = store::vertical_members(&st.pool, p)
-            .await?
-            .into_iter()
-            .filter(|m| visible(m))
-            .collect();
+        // D74: the ring reads tags and verticals only — never the statistics of every member in the
+        // vertical (50,988 of them in nsfw), which is what it used to load on every profile view.
+        let members = store::ring_candidates(&st.pool, Some(p)).await?;
         let order = ranking::ring(&members, &hub_tags, &[p.clone()], day);
         let (prev, next) = ranking::neighbours(&order, owner.id);
         rings.push(Ring {
-            prev_href: prev.map(|m| format!("{}/@{}", ctx.base, m.handle)).unwrap_or_default(),
-            prev_name: prev.map(|m| m.display_name.clone()).unwrap_or_default(),
+            prev_href: prev.map(|m| format!("{}/@{}", ctx.base, m.ring_handle())).unwrap_or_default(),
+            prev_name: prev.map(|m| m.ring_name().to_string()).unwrap_or_default(),
             center: format!("{} directory", pretty_vertical(p)),
             center_href: format!("/v/{p}"),
-            next_href: next.map(|m| format!("{}/@{}", ctx.base, m.handle)).unwrap_or_default(),
-            next_name: next.map(|m| m.display_name.clone()).unwrap_or_default(),
+            next_href: next.map(|m| format!("{}/@{}", ctx.base, m.ring_handle())).unwrap_or_default(),
+            next_name: next.map(|m| m.ring_name().to_string()).unwrap_or_default(),
         });
     }
-    let all_visible: Vec<MemberStat> = all
-        .iter()
-        .filter(|m| visible(m))
-        .cloned()
-        .collect();
+    let all_visible = store::ring_candidates(&st.pool, None).await?;
     let order = ranking::ring(&all_visible, &hub_tags, &[], day);
     let (prev, next) = ranking::neighbours(&order, owner.id);
     rings.push(Ring {
-        prev_href: prev.map(|m| format!("{}/@{}", ctx.base, m.handle)).unwrap_or_default(),
-        prev_name: prev.map(|m| m.display_name.clone()).unwrap_or_default(),
+        prev_href: prev.map(|m| format!("{}/@{}", ctx.base, m.ring_handle())).unwrap_or_default(),
+        prev_name: prev.map(|m| m.ring_name().to_string()).unwrap_or_default(),
         center: "Everyone".to_string(),
         center_href: "/".to_string(),
-        next_href: next.map(|m| format!("{}/@{}", ctx.base, m.handle)).unwrap_or_default(),
-        next_name: next.map(|m| m.display_name.clone()).unwrap_or_default(),
+        next_href: next.map(|m| format!("{}/@{}", ctx.base, m.ring_handle())).unwrap_or_default(),
+        next_name: next.map(|m| m.ring_name().to_string()).unwrap_or_default(),
     });
 
     let canonical = format!("{}/@{}", ctx.base, owner.handle);
@@ -898,6 +882,12 @@ pub async fn search(
             if !hit.user_handle.is_empty() {
                 return Ok(Redirect::to(&format!("/@{}", hit.user_handle)).into_response());
             }
+        }
+        // D75: a handle we know on ANOTHER platform is the same name, so x.com/SINFORSILK finds
+        // the person whose onlyfans and loyalfans are sinforsilk. One owner only — a handle two
+        // people use on two platforms stays a search, exactly like the bare @handle rule (D69).
+        if let Some(owner) = store::handle_owner(&st.pool, &id.handle).await? {
+            return Ok(Redirect::to(&format!("/@{owner}")).into_response());
         }
     }
     // A bare @handle is the same idea as a pasted link (D69): one owner on one platform is a person.

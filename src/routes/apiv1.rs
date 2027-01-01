@@ -399,21 +399,20 @@ async fn member_similar(
     if owner.hidden {
         return Err(PageError(AppError::NotFound));
     }
-    let all = store::all_members(&st.pool, true).await?;
-    let Some(target) = all.iter().find(|m| m.id == owner.id).cloned() else {
-        // A member the pool query does not return (hidden between the two reads): an empty answer with a
-        // reason, not a 500 and not an invented list.
-        return Ok(cached(
-            &headers,
-            json!({
-                "handle": handle,
-                "reason": "not_in_pool",
-                "says": crate::neighbours::Reason::Alone.sentence(),
-                "similar": [],
-            }),
-        ));
+    // D74: one query with the boilerplate floor instead of the whole pool scored in Rust.
+    let (hood_rows, reason) = store::similar_members(&st.pool, owner.id, 20).await?;
+    let hood = crate::neighbours::Neighbourhood {
+        reason,
+        members: hood_rows
+            .iter()
+            .map(|r| crate::neighbours::Neighbour {
+                handle: r.handle.clone(),
+                display_name: r.display_name.clone(),
+                shared_tags: r.shared_tags.clone(),
+                overlap: r.overlap,
+            })
+            .collect(),
     };
-    let hood = crate::neighbours::similar(&all, &target, 20);
     let similar: Vec<Value> = hood
         .members
         .iter()
@@ -429,7 +428,7 @@ async fn member_similar(
     Ok(cached(
         &headers,
         json!({
-            "handle": target.handle,
+            "handle": owner.handle,
             "reason": hood.reason.code(),
             "says": hood.reason.sentence(),
             "similar": similar,

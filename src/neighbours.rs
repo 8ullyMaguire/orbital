@@ -20,6 +20,13 @@
 use crate::models::MemberStat;
 use crate::overlap::Overlap;
 
+/// D74: boilerplate is not evidence. A tag that a thousand members or more carry ("performer"
+/// 46,250, "instagram" 33,892, "onlyfans" 31,104) cannot tell two creators apart; before this rule the
+/// sidebar on /@itstokyotime answered "shares onlyfans, instagram, performer" for every profile in
+/// the nsfw vertical. The two functions that produce the list — this one and `store::similar_members`
+/// — apply the same rule, and the number lives here only.
+pub const BOILERPLATE_DF: i64 = 1000;
+
 /// Why a neighbourhood is empty — or that it is not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
@@ -95,20 +102,37 @@ pub fn similar(members: &[MemberStat], target: &MemberStat, n: usize) -> Neighbo
         };
     }
 
+    // D74: document frequency over the pool; a tag at or above the boilerplate floor is dropped
+    // from both sides before the overlap is scored.
+    let mut df: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
+    for m in members {
+        for t in &m.tags {
+            *df.entry(t.as_str()).or_default() += 1;
+        }
+    }
+    let evidence = |t: &String| df.get(t.as_str()).copied().unwrap_or(0) < BOILERPLATE_DF;
+    let target_tags: Vec<String> = target.tags.iter().filter(|t| evidence(t)).cloned().collect();
+    if target_tags.is_empty() {
+        return Neighbourhood {
+            reason: Reason::NothingShared,
+            members: Vec::new(),
+        };
+    }
+
     let ov = Overlap::from_sets(members.iter().map(|m| m.tags.as_slice()));
     let mut scored: Vec<Neighbour> = others
         .into_iter()
         .filter_map(|m| {
+            let cand: Vec<String> = m.tags.iter().filter(|t| evidence(t)).cloned().collect();
             // The `Option` contract, live: `None` is "this candidate says nothing about overlap", which is a
             // filter, not a zero score. A zero score would sort as "the least similar" and pad the list.
-            let overlap = ov.pair(&target.tags, &m.tags)?;
+            let overlap = ov.pair(&target_tags, &cand)?;
             if overlap <= 0.0 {
                 return None;
             }
-            let mut shared: Vec<String> = target
-                .tags
+            let mut shared: Vec<String> = target_tags
                 .iter()
-                .filter(|t| m.tags.contains(t))
+                .filter(|t| cand.contains(t))
                 .cloned()
                 .collect();
             shared.sort_by(|a, b| {

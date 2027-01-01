@@ -537,6 +537,36 @@ pub async fn vertical_counts(
 }
 
 /// Members of one vertical, with stats measured in that vertical's context.
+/// What a ring orders by: id, handle, name, tag set, vertical set — no statistics (D74). A profile
+/// page's two rings ("<vertical> directory" and "Everyone") used to load every member's stats for
+/// this; only these five fields are read.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct RingCandidate {
+    pub id: Uuid,
+    pub handle: String,
+    pub display_name: String,
+    pub tags: Vec<String>,
+    pub verticals: Vec<String>,
+}
+
+/// The ring candidates: everyone in a vertical (`Some(slug)`), or everyone (`None`).
+pub async fn ring_candidates(pool: &PgPool, vertical: Option<&str>) -> Result<Vec<RingCandidate>, AppError> {
+    let sql = "SELECT u.id, u.handle, u.display_name,
+                      COALESCE((SELECT array_agg(t.tag_slug ORDER BY t.tag_slug) FROM tags t
+                                 WHERE t.user_id = u.id), '{}') AS tags,
+                      COALESCE((SELECT array_agg(uv.vertical_slug)
+                                  FROM user_verticals uv WHERE uv.user_id = u.id), '{}') AS verticals
+                 FROM users u
+                WHERE u.hidden = false
+                  AND ($1::text IS NULL
+                       OR EXISTS (SELECT 1 FROM user_verticals uv2
+                                   WHERE uv2.user_id = u.id AND uv2.vertical_slug = $1))";
+    Ok(sqlx::query_as::<_, RingCandidate>(sql)
+        .bind(vertical)
+        .fetch_all(pool)
+        .await?)
+}
+
 pub async fn vertical_members(pool: &PgPool, slug: &str) -> Result<Vec<MemberStat>, AppError> {
     let sql = format!(
         "SELECT {MEMBER_STAT_COLS}, uv.role
@@ -655,6 +685,106 @@ pub async fn record_impressions(pool: &PgPool, surface: &str, ids: &[Uuid]) -> R
 }
 
 /// Every listed member, with stats over their whole click history.
+/// One member similar to a seed: who, what they share, and how much the shared tags say (D74).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SimilarRow {
+    pub id: Uuid,
+    pub handle: String,
+    pub display_name: String,
+    pub shared_tags: Vec<String>,
+    pub overlap: f64,
+}
+
+/// "Members like this one" as one query (D74) instead of `all_members` scored in Rust on every
+/// profile view (62,315 members with full stats per request, which was most of the 7 s page).
+///
+/// Evidence rule: a tag carried by `neighbours::BOILERPLATE_DF` members or more is boilerplate and is
+/// dropped from both sides. The weight of a shared tag is `ln(population / df)`; ties break by handle.
+/// Returns the reason when the list is empty (no tags / nothing shared / alone) — the same three
+/// sentences the pure `neighbours::similar` produces.
+pub async fn similar_members(
+    pool: &PgPool,
+    user_id: Uuid,
+    limit: i64,
+) -> Result<(Vec<SimilarRow>, crate::neighbours::Reason), AppError> {
+    #[derive(sqlx::FromRow)]
+    struct Counts {
+        pool: i64,
+        mine: i64,
+        rare_mine: i64,
+    }
+    let c: Counts = sqlx::query_as(
+        "WITH pop AS (SELECT count(*)::bigint AS n FROM users WHERE hidden = false),
+              df AS (SELECT t.tag_slug, count(*)::bigint AS df FROM tags t
+                       JOIN users u ON u.id = t.user_id AND u.hidden = false GROUP BY 1)
+         SELECT (SELECT n FROM pop) AS pool,
+                (SELECT count(*)::bigint FROM tags WHERE user_id = $1) AS mine,
+                (SELECT count(*)::bigint FROM tags t JOIN df USING (tag_slug)
+                  WHERE t.user_id = $1 AND df.df < $2) AS rare_mine",
+    )
+    .bind(user_id)
+    .bind(crate::neighbours::BOILERPLATE_DF)
+    .fetch_one(pool)
+    .await?;
+    if c.mine == 0 {
+        return Ok((Vec::new(), crate::neighbours::Reason::NoTags));
+    }
+    if c.pool <= 1 {
+        return Ok((Vec::new(), crate::neighbours::Reason::Alone));
+    }
+    if c.rare_mine == 0 {
+        return Ok((Vec::new(), crate::neighbours::Reason::NothingShared));
+    }
+    let rows: Vec<SimilarRow> = sqlx::query_as(
+        "WITH pop AS (SELECT count(*)::float8 AS n FROM users WHERE hidden = false),
+              df AS (SELECT t.tag_slug, count(*)::float8 AS df FROM tags t
+                       JOIN users u ON u.id = t.user_id AND u.hidden = false GROUP BY 1),
+              seed AS (SELECT d.tag_slug, d.df FROM df d
+                         JOIN tags t ON t.tag_slug = d.tag_slug AND t.user_id = $1
+                        WHERE d.df < $3)
+         SELECT u.id, u.handle, u.display_name,
+                array_agg(s.tag_slug ORDER BY ln(pop.n / s.df) DESC, s.tag_slug) AS shared_tags,
+                sum(ln(pop.n / s.df))::float8 AS overlap
+           FROM seed s
+           JOIN tags t ON t.tag_slug = s.tag_slug AND t.user_id <> $1
+           JOIN users u ON u.id = t.user_id AND u.hidden = false
+           CROSS JOIN pop
+          GROUP BY u.id, u.handle, u.display_name
+          ORDER BY overlap DESC, u.handle
+          LIMIT $2",
+    )
+    .bind(user_id)
+    .bind(limit)
+    .bind(crate::neighbours::BOILERPLATE_DF)
+    .fetch_all(pool)
+    .await?;
+    if rows.is_empty() {
+        return Ok((Vec::new(), crate::neighbours::Reason::NothingShared));
+    }
+    Ok((rows, crate::neighbours::Reason::Shared))
+}
+
+/// The stats for a known set of members (one query, for the similarity list).
+pub async fn member_stats_by_ids(
+    pool: &PgPool,
+    ctx: Option<&str>,
+    ids: &[Uuid],
+) -> Result<Vec<MemberStat>, AppError> {
+    let sql = format!(
+        "SELECT u.id, u.handle, u.display_name, u.bio, u.accent, u.avatar_url, u.trust_level,
+                u.bsky_handle, u.nsfw_enabled, u.created_at, u.last_active_at,
+                COALESCE((SELECT role FROM user_verticals uv WHERE uv.user_id = u.id AND uv.role = 'primary'), 'primary')::text AS role,
+                {}
+           FROM users u WHERE u.hidden = false AND u.id = ANY($2)",
+        member_stats("$1")
+    );
+    Ok(sqlx::query_as::<_, MemberStat>(&sql)
+        .bind(ctx)
+        .bind(ids)
+        .fetch_all(pool)
+        .await?)
+}
+
 pub async fn all_members(pool: &PgPool, include_nsfw: bool) -> Result<Vec<MemberStat>, AppError> {
     let sql = format!(
         "SELECT {MEMBER_STAT_COLS}, 'primary'::text AS role

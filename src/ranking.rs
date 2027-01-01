@@ -333,25 +333,72 @@ pub fn hash01(s: &str) -> f64 {
 
 /// Ring order: similarity to the hub owner plus noise. Nothing is permanently
 /// first, and nothing is permanently last.
-pub fn ring<'a>(
-    members: &'a [MemberStat],
+/// What a ring orders by (D74): its tag set and its verticals. The generic `ring` / `neighbours`
+/// take anything that can answer these — a `MemberStat` on the vertical pages, and
+/// `store::RingCandidate` on the profile page, which must not load statistics for everyone.
+pub trait RingItem {
+    fn ring_id(&self) -> Uuid;
+    fn ring_handle(&self) -> &str;
+    fn ring_name(&self) -> &str;
+    fn ring_tags(&self) -> &[String];
+    fn ring_verticals(&self) -> &[String];
+}
+
+impl RingItem for MemberStat {
+    fn ring_id(&self) -> Uuid {
+        self.id
+    }
+    fn ring_handle(&self) -> &str {
+        &self.handle
+    }
+    fn ring_name(&self) -> &str {
+        &self.display_name
+    }
+    fn ring_tags(&self) -> &[String] {
+        &self.tags
+    }
+    fn ring_verticals(&self) -> &[String] {
+        &self.verticals
+    }
+}
+
+impl RingItem for crate::store::RingCandidate {
+    fn ring_id(&self) -> Uuid {
+        self.id
+    }
+    fn ring_handle(&self) -> &str {
+        &self.handle
+    }
+    fn ring_name(&self) -> &str {
+        &self.display_name
+    }
+    fn ring_tags(&self) -> &[String] {
+        &self.tags
+    }
+    fn ring_verticals(&self) -> &[String] {
+        &self.verticals
+    }
+}
+
+pub fn ring<'a, T: RingItem>(
+    members: &'a [T],
     owner_tags: &[String],
     owner_verticals: &[String],
     day: i64,
-) -> Vec<&'a MemberStat> {
-    let mut scored: Vec<(f64, &MemberStat)> = members
+) -> Vec<&'a T> {
+    let mut scored: Vec<(f64, &T)> = members
         .iter()
         .map(|m| {
-            let affinity = 0.7 * cosine(&m.tags, owner_tags)
-                + 0.3 * vertical_match_full(&m.verticals, owner_verticals.first().map(|s| s.as_str()));
-            let noise = hash01(&format!("{}:{}", m.id, day)) * 0.35;
+            let affinity = 0.7 * cosine(m.ring_tags(), owner_tags)
+                + 0.3 * vertical_match_full(m.ring_verticals(), owner_verticals.first().map(|s| s.as_str()));
+            let noise = hash01(&format!("{}:{}", m.ring_id(), day)) * 0.35;
             (affinity + noise, m)
         })
         .collect();
     scored.sort_by(|a, b| {
         b.0.partial_cmp(&a.0)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.1.handle.cmp(&b.1.handle))
+            .then_with(|| a.1.ring_handle().cmp(b.1.ring_handle()))
     });
     scored.into_iter().map(|(_, m)| m).collect()
 }
@@ -390,11 +437,11 @@ pub fn ring_next<'a>(
     best.map(|(_, m)| m)
 }
 
-pub fn neighbours<'a>(
-    ring: &[&'a MemberStat],
+pub fn neighbours<'a, T: RingItem>(
+    ring: &[&'a T],
     id: Uuid,
-) -> (Option<&'a MemberStat>, Option<&'a MemberStat>) {
-    let Some(pos) = ring.iter().position(|m| m.id == id) else {
+) -> (Option<&'a T>, Option<&'a T>) {
+    let Some(pos) = ring.iter().position(|m| m.ring_id() == id) else {
         return (None, None);
     };
     if ring.len() < 2 {
