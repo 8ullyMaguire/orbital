@@ -371,6 +371,14 @@ vertical (migration 0014). Then `orbital catalogue` (entities) and `orbital hand
 
 MIT.
 
+### Country (D71)
+
+`orbital countries` fills `users.country` / `entities.country` (ISO-2) from the bio phrase
+`Based in XX.` — 38,177 of 62,317 live members carry one. `/search?country=ES` or
+`/search?region=eu` (Europe / North America / Latin America / Asia / Africa / Oceania, static code
+lists) narrows the same search; the search page also offers the visitor's own country from the
+edge's `CF-IPCountry` header. Nothing finer than a country is stored or guessed.
+
 ### Follower counts (D68)
 
 `orbital followers --platform bluesky --limit 2000` (and `--platform youtube`) measures the

@@ -1263,3 +1263,14 @@ award signal (D64).
 profile. `/search?order=followers` sorts by count first (default A–Z); `/api/v1/search` takes
 `order` too. `@handle` in the search box lands on `/@member` when exactly one member owns that
 handle, else it is an ordinary search. `/search` names how many creators have a count at all.
+
+## 5g. A creator's country (D71)
+
+`users.country` and `entities.country` hold an ISO-2 code, filled by `orbital countries` from the
+bio's `Based in XX.` phrase (38,177 of 62,317 live members carry it; a bio with none stays NULL).
+`/search?country=ES` narrows to that code; `/search?region=eu|na|latam|asia|africa|oceania` narrows
+to a static list of codes in `src/geo.rs`. `/api/v1/search` takes both and the member JSON carries
+`country`. The search page shows a Region select, a Country select (the 60 with members, counted),
+and — when the edge sets `CF-IPCountry` — a chip linking to the visitor's own country. Nothing
+finer than a country is stored, and the catalogue section is omitted beside a filter it cannot
+apply.

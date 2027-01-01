@@ -510,6 +510,7 @@ mod tests {
             followers: None,
             followers_category: None,
             followers_pct: None,
+            country: None,
             visitors: visitors_7d,
             visitors_7d,
             visitors_prev: 0,

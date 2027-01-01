@@ -86,6 +86,9 @@ pub struct MemberStat {
     /// there is no count or the cohort is under `store::RANK_COHORT` (D69).
     #[sqlx(default)]
     pub followers_pct: Option<i32>,
+    /// ISO-2 country from the bio's "Based in XX." phrase (D71); NULL when the bio names none.
+    #[sqlx(default)]
+    pub country: Option<String>,
     pub visitors: i64,
     pub visitors_7d: i64,
     /// Distinct visitors in the three weeks *before* the last seven days: the member's own trailing baseline

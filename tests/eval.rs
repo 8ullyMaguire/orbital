@@ -38,6 +38,7 @@ fn member(handle: &str, age_days: i64, clicks: i64, tags: &[&str]) -> MemberStat
         followers: None,
         followers_category: None,
         followers_pct: None,
+        country: None,
     }
 }
 

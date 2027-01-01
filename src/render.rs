@@ -474,6 +474,14 @@ pub struct SearchTemplate {
     pub follower_choices: Vec<(i64, String)>,
     /// How many creators have a follower count at all, for the line that says what is not known.
     pub followers_known: i64,
+    /// D71: the country/region the query was narrowed by, the options, and the visitor's own
+    /// country from the edge header (for the "in my country" chip).
+    pub country: String,
+    pub region: String,
+    pub countries: Vec<(String, String)>,
+    pub regions: Vec<(String, String)>,
+    pub my_country: String,
+    pub my_country_label: String,
 }
 
 // ------------------------------------------------------------------ embed

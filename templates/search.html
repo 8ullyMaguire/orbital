@@ -14,6 +14,14 @@
     <select name="min" aria-label="Minimum followers">
       {% for f in follower_choices %}<option value="{{ f.0 }}"{% if min == f.0 %} selected{% endif %}>{{ f.1 }}</option>{% endfor %}
     </select>
+    <select name="region" aria-label="Region">
+      <option value="">Anywhere</option>
+      {% for r in regions %}<option value="{{ r.0 }}"{% if region == r.0 %} selected{% endif %}>{{ r.1 }}</option>{% endfor %}
+    </select>
+    <select name="country" aria-label="Country">
+      <option value="">Any country</option>
+      {% for c in countries %}<option value="{{ c.0 }}"{% if country == c.0 %} selected{% endif %}>{{ c.1 }}</option>{% endfor %}
+    </select>
     <select name="order" aria-label="Order">
       <option value=""{% if order != "followers" %} selected{% endif %}>A–Z</option>
       <option value="followers"{% if order == "followers" %} selected{% endif %}>Most followers</option>
@@ -24,8 +32,11 @@
   {% if followers_known > 0 %}
   <p class="muted sm">Follower counts are measured on Bluesky and YouTube only — {{ followers_known }} creators have one.</p>
   {% endif %}
+  {% if !my_country.is_empty() && country != my_country %}
+  <p class="muted sm"><a class="chip" href="/search?q={{ q_encoded }}&amp;country={{ my_country }}">In my country ({{ my_country_label }})</a></p>
+  {% endif %}
 
-  {% if !q.is_empty() || !cat.is_empty() || min > 0 %}
+  {% if !q.is_empty() || !cat.is_empty() || min > 0 || !country.is_empty() || !region.is_empty() %}
     <p class="muted sm">{{ members.len() }} {% if members.len() == 1 %}person{% else %}people{% endif %}{% if !q.is_empty() %} match “{{ q }}”{% else %} in this selection{% endif %}.</p>
     <div class="chips">
       {% if adult %}

@@ -205,6 +205,11 @@ pub struct SearchQuery {
     /// D69: "followers" orders by follower count first.
     #[serde(default)]
     pub order: Option<String>,
+    /// D71: ISO-2 country, or a region slug (`eu`, `latam`, …).
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
 }
 
 /// `GET /api/v1/search?q=&limit=` — the same query the HTML page runs, in a shape a client can use.
@@ -226,7 +231,8 @@ async fn search(
     // A category and/or a follower floor with no text is a query too (D68/D69); only a request with
     // nothing at all is answered with the empty page.
     let cat_pre = q.cat.as_deref().map(str::trim).filter(|c| !c.is_empty());
-    if term.is_empty() && q.min_followers.is_none() && cat_pre.is_none() {
+    let geo_pre = q.country.as_deref().is_some() || q.region.as_deref().is_some();
+    if term.is_empty() && q.min_followers.is_none() && cat_pre.is_none() && !geo_pre {
         return Ok(cached(
             &headers,
             json!({ "q": "", "total": 0, "members": [], "tags": [] }),
@@ -234,6 +240,22 @@ async fn search(
     }
     let cat = q.cat.as_deref().map(str::trim).filter(|c| !c.is_empty());
     let order = q.order.as_deref().filter(|o| *o == "followers");
+    let country = q
+        .country
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_uppercase)
+        .filter(|c| c.len() == 2 && c.chars().all(|ch| ch.is_ascii_alphabetic()));
+    let region = q
+        .region
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| orbital_geo_region(r).is_some());
+    let countries: Option<Vec<String>> = match (&country, region) {
+        (Some(c), _) => Some(vec![c.clone()]),
+        (None, Some(r)) => orbital_geo_region(r).map(|codes| codes.iter().map(|c| c.to_string()).collect()),
+        _ => None,
+    };
     let (mut members, tags) = store::search_filtered(
         &st.pool,
         &term,
@@ -242,6 +264,7 @@ async fn search(
             min_followers: q.min_followers,
             category: cat,
             order,
+            countries: countries.as_deref(),
         },
     )
     .await?;
@@ -522,6 +545,10 @@ async fn ring(
     })))
 }
 
+fn orbital_geo_region(region: &str) -> Option<&'static [&'static str]> {
+    crate::geo::region_codes(region)
+}
+
 fn member_json(m: &MemberStat, base: &str) -> Value {
     json!({
         "handle": m.handle,
@@ -538,5 +565,6 @@ fn member_json(m: &MemberStat, base: &str) -> Value {
         "followers": m.followers,
         "followers_category": m.followers_category,
         "followers_pct": m.followers_pct,
+        "country": m.country,
     })
 }

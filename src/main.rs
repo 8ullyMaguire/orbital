@@ -82,6 +82,8 @@ enum Cmd {
     },
     /// Index the platform handles a pasted profile link resolves to (D65, derived, idempotent).
     Handles,
+    /// Fill users.country / entities.country from the bio's "Based in XX." phrase (D71, idempotent).
+    Countries,
     /// Measure follower counts for one platform's queue (D68: bluesky, youtube).
     Followers {
         #[arg(long, default_value = "bluesky")]
@@ -269,6 +271,11 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Catalogue { dry_run, limit } => {
             let pool = db::connect(&cfg).await?;
             orbital::ops::backfill_catalogue(&pool, limit, dry_run).await?;
+        }
+        Cmd::Countries => {
+            let pool = db::connect(&cfg).await?;
+            let (users, entities) = orbital::store::backfill_countries(&pool).await?;
+            println!("countries: {users} user(s), {entities} entity/entities filled");
         }
         Cmd::Followers { platform, limit } => {
             let pool = db::connect(&cfg).await?;

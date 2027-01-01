@@ -5,7 +5,7 @@ use orbital::models::MemberStat;
 use orbital::store::SearchOpts;
 
 fn opts(min: Option<i64>, category: Option<&'static str>) -> SearchOpts<'static> {
-    SearchOpts { min_followers: min, category, order: None }
+    SearchOpts { min_followers: min, category, order: None, countries: None }
 }
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -196,7 +196,7 @@ async fn a_rank_badge_needs_a_cohort_and_reads_the_position(pool: PgPool) {
         &pool,
         "rankent-",
         true,
-        SearchOpts { min_followers: None, category: Some("rankcat"), order: Some("followers") },
+        SearchOpts { min_followers: None, category: Some("rankcat"), order: Some("followers"), countries: None },
     )
     .await
     .expect("ordered");
@@ -206,7 +206,7 @@ async fn a_rank_badge_needs_a_cohort_and_reads_the_position(pool: PgPool) {
         &pool,
         "rankent-",
         true,
-        SearchOpts { min_followers: None, category: Some("rankcat"), order: None },
+        SearchOpts { min_followers: None, category: Some("rankcat"), order: None, countries: None },
     )
     .await
     .expect("plain");

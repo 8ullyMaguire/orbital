@@ -873,6 +873,11 @@ pub struct SearchQuery {
     /// D69: "followers" orders by follower count first; anything else is A–Z.
     #[serde(default)]
     pub order: Option<String>,
+    /// D71: ISO-2 country, or a region slug (`eu`, `latam`, …).
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
 }
 
 pub async fn search(
@@ -880,6 +885,7 @@ pub async fn search(
     ctx: Ctx,
     PageUser(user): PageUser,
     Query(q): Query<SearchQuery>,
+    headers: HeaderMap,
 ) -> Result<Response, PageError> {
     let now = Utc::now();
     let verticals = store::populated_verticals(&st.pool, true).await?;
@@ -904,21 +910,50 @@ pub async fn search(
     let cat = q.cat.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
     let min = q.min.filter(|n| *n > 0);
     let order = q.order.as_deref().filter(|o| *o == "followers").map(str::to_string);
-    let (mut members, mut tags) = if query.is_empty() && cat.is_none() && min.is_none() {
-        (Vec::new(), Vec::new())
-    } else {
-        store::search_filtered(
-            &st.pool,
-            &query,
-            q.adult,
-            store::SearchOpts {
-                min_followers: min,
-                category: cat.as_deref(),
-                order: order.as_deref(),
-            },
-        )
-        .await?
+    // D71: a country, or a region turned into its static list of ISO-2 codes.
+    let country = q
+        .country
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_uppercase)
+        .filter(|c| c.len() == 2 && c.chars().all(|ch| ch.is_ascii_alphabetic()));
+    let region = q
+        .region
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| crate::geo::region_codes(r).is_some())
+        .map(str::to_string);
+    let countries: Option<Vec<String>> = match (&country, region.as_deref()) {
+        (Some(c), _) => Some(vec![c.clone()]),
+        (None, Some(r)) => crate::geo::region_codes(r)
+            .map(|codes| codes.iter().map(|c| c.to_string()).collect()),
+        _ => None,
     };
+    // "In my country" comes from the edge's own header (Cloudflare sets CF-IPCountry); nothing is
+    // stored, nothing finer than a country, and an unknown code (XX) is ignored.
+    let my_country = headers
+        .get("cf-ipcountry")
+        .and_then(|v| v.to_str().ok())
+        .map(|c| c.trim().to_ascii_uppercase())
+        .filter(|c| c.len() == 2 && c.chars().all(|ch| ch.is_ascii_alphabetic()) && c != "XX")
+        .unwrap_or_default();
+    let (mut members, mut tags) =
+        if query.is_empty() && cat.is_none() && min.is_none() && countries.is_none() {
+            (Vec::new(), Vec::new())
+        } else {
+            store::search_filtered(
+                &st.pool,
+                &query,
+                q.adult,
+                store::SearchOpts {
+                    min_followers: min,
+                    category: cat.as_deref(),
+                    order: order.as_deref(),
+                    countries: countries.as_deref(),
+                },
+            )
+            .await?
+        };
     // D69: the rank badge, one query per category on the page.
     store::attach_follower_ranks(&st.pool, &mut members).await?;
     let followers_known = store::followers_known(&st.pool).await?;
@@ -931,9 +966,16 @@ pub async fn search(
         .enumerate()
         .map(|(i, m)| card(m, &ctx.base, i + 1, StatMode::Top, now))
         .collect();
-    // M2c: the catalogue is a second, bounded source for the same query.
-    let entities: Vec<crate::render::EntityCardView> = store::search_entities(&st.pool, &query, true, 12)
-        .await?
+    // M2c: the catalogue is a second, bounded source for the same query — a text match only.
+    // D71: with a filter on (category, follower floor, country/region) the catalogue rows would be
+    // drawn from outside it (search_entities knows none of those filters), so the section is left
+    // out rather than shown unfiltered beside a filtered member list.
+    let entity_rows = if !query.is_empty() && cat.is_none() && min.is_none() && countries.is_none() {
+        store::search_entities(&st.pool, &query, true, 12).await?
+    } else {
+        Vec::new()
+    };
+    let entities: Vec<crate::render::EntityCardView> = entity_rows
         .into_iter()
         .map(|e| crate::render::EntityCardView {
             url: if e.handle.is_empty() {
@@ -962,6 +1004,14 @@ pub async fn search(
         .take(10)
         .map(|v| (v.slug.clone(), v.label.clone()))
         .collect();
+    let country_rows: Vec<(String, String)> = store::country_options(&st.pool)
+        .await?
+        .into_iter()
+        .map(|(code, n)| {
+            let label = crate::geo::country_label(&code);
+            (code, format!("{label} ({n})"))
+        })
+        .collect();
 
     Ok(SearchTemplate {
         layout: layout_for(&ctx, &verticals, user.as_ref()),
@@ -976,6 +1026,15 @@ pub async fn search(
         min: min.unwrap_or(0),
         order: order.unwrap_or_default(),
         followers_known,
+        country: country.unwrap_or_default(),
+        region: region.unwrap_or_default(),
+        countries: country_rows,
+        regions: crate::geo::REGIONS
+            .iter()
+            .map(|(slug, label)| (slug.to_string(), label.to_string()))
+            .collect(),
+        my_country: my_country.clone(),
+        my_country_label: crate::geo::country_label(&my_country),
         categories: verticals.iter().map(|v| (v.slug.clone(), v.label.clone())).collect(),
         follower_choices: vec![
             (0, "Any followers".to_string()),
@@ -1384,6 +1443,7 @@ mod tests {
             followers: None,
             followers_category: None,
             followers_pct: None,
+            country: None,
             visitors: 0,
             visitors_7d: 0,
             visitors_prev: 0,

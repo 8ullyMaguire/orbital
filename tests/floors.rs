@@ -27,6 +27,7 @@ fn member(handle: &str, tags: &[&str], verticals: &[&str]) -> MemberStat {
         followers: None,
         followers_category: None,
         followers_pct: None,
+        country: None,
         visitors: 10,
         visitors_7d: 2,
         visitors_prev: 2,

@@ -2345,3 +2345,37 @@ card, stale ones redrawn). The deploy passes `--limit 400` and the metadata unit
 on-demand call cannot rasterise synchronously). Generating only for the top-N by clicks (a card is
 worth having for every profile that gets shared). Raising a thread pool over `rsvg-convert` (more
 CPU on the host for files nobody requested yet).
+
+## D71 — A creator's country, at country granularity (2027-01-01)
+
+**Problem.** Nobody could ask "creators from Spain" or "from Europe". The schema had no location at
+all — yet 38,177 of 62,317 members (61%) already say `Based in US.` in their bio: the stash-box
+crawl's `country` field (ISO-2), written into the bio sentence by `scripts/creator-sources/build.py`.
+
+**Decision.** Store the country, not the phrase:
+- migration 0016: `users.country` / `entities.country` `text CHECK (~ '^[A-Z]{2}$')`, partial indexes;
+- `src/geo.rs`: `parse_country` (the `Based in XX.` pattern, `BASED_IN_SQL` is the one definition
+  the SQL backfill and the Rust parser share), static region lists (`eu`, `na`, `latam`, `asia`,
+  `africa`, `oceania`), `country_label` for the select;
+- `orbital countries` → `store::backfill_countries` fills `users.country` from the bio and
+  `entities.country` from the subject member; idempotent (`WHERE country IS NULL` for users,
+  `IS DISTINCT FROM` for entities) so a later Wikidata P27 fill is not overwritten;
+- `SearchOpts.countries: Option<&[String]>` → `AND ($6::text[] IS NULL OR u.country = ANY($6))`;
+  `/search?country=ES`, `/search?region=eu` (+ the same on `/api/v1/search`, member JSON gains
+  `country`); the search page gains a Region select, a Country select (the 60 biggest, with
+  counts), the visitor-country chip, and drops the unfiltered "In the catalogue" section when a
+  filter is on (search_entities knows none of those filters).
+
+**"Near me" is "my country".** Cloudflare sits in front of the origin and sets `CF-IPCountry`, so
+the page can offer `<a href="/search?country=ES">In my country (Spain)</a>` — a link the reader
+presses, not a defaulted result, nothing stored, nothing finer than a country. `XX` (unknown) is
+ignored.
+
+**Rejected.** Coordinates or a city: no source publishes one, and publishing fine-grained location
+for adult creators is a safety liability rather than a feature (what is public is the country).
+IP-city-level lookups (same liability, and a staler signal than the bio). Guessing a country from
+the language of the bio (a guess, not a fact). A Wikidata P27 fill in this pass (left as the next
+coverage step; it needs its own query pass over the 13,589 imported QIDs).
+
+**Never.** Country is a directory filter, never an ordering signal for awards (D64: best, not most
+popular), and a bio that names no country stays NULL — the same rule as a follower count.

@@ -1044,6 +1044,8 @@ pub struct SearchOpts<'a> {
     pub category: Option<&'a str>,
     /// "followers" orders by follower count first (D69); anything else is A–Z.
     pub order: Option<&'a str>,
+    /// ISO-2 codes to keep (D71): one country, or a region's list. None = anywhere.
+    pub countries: Option<&'a [String]>,
 }
 
 /// The one search query, optionally narrowed by the member's subject entity: at least
@@ -1066,7 +1068,7 @@ pub async fn search_filtered(
     };
     let sql = format!(
         "SELECT u.id, u.handle, u.display_name, u.bio, u.accent, u.avatar_url, u.trust_level,
-                u.bsky_handle, u.nsfw_enabled, u.created_at, u.last_active_at, 'primary'::text AS role, {}
+                u.bsky_handle, u.nsfw_enabled, u.created_at, u.last_active_at, 'primary'::text AS role, u.country, {}
            FROM users u
           WHERE u.hidden = false
             AND ($2 OR {SFW_PRIMARY_ONLY})
@@ -1087,6 +1089,7 @@ pub async fn search_filtered(
                      WHERE ep.user_id = u.id AND ep.role = 'subject'
                        AND e.hidden = false AND e.merged_into IS NULL
                        AND e.category_slug = $5))
+            AND ($6::text[] IS NULL OR u.country = ANY($6))
           {order_by}
           LIMIT 60",
         member_stats("NULL::text")
@@ -1097,6 +1100,7 @@ pub async fn search_filtered(
         .bind(q)
         .bind(opts.min_followers)
         .bind(opts.category)
+        .bind(opts.countries)
         .fetch_all(pool)
         .await?;
 
@@ -2554,6 +2558,50 @@ pub async fn followers_known(pool: &PgPool) -> Result<i64, AppError> {
           WHERE followers IS NOT NULL AND hidden = false AND merged_into IS NULL",
     )
     .fetch_one(pool)
+    .await
+    .map_err(AppError::from)
+}
+
+// ---- location at country granularity (D71) --------------------------------------------------
+
+/// Fill `users.country` from the bio's "Based in XX." phrase and `entities.country` from the
+/// entity's subject member. Idempotent: only rows whose country is still NULL are touched, so a
+/// later Wikidata fill (P27) is not overwritten. Returns (users filled, entities filled).
+pub async fn backfill_countries(pool: &PgPool) -> Result<(u64, u64), AppError> {
+    let users = sqlx::query(
+        "UPDATE users
+            SET country = upper(substring(bio from $1))
+          WHERE country IS NULL AND bio ~* $1",
+    )
+    .bind(crate::geo::BASED_IN_SQL)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    let entities = sqlx::query(
+        "UPDATE entities e
+            SET country = src.country
+           FROM (SELECT ep.entity_id, min(u.country) AS country
+                   FROM entity_people ep
+                   JOIN users u ON u.id = ep.user_id AND ep.role = 'subject'
+                  WHERE u.country IS NOT NULL AND u.hidden = false
+                  GROUP BY ep.entity_id) src
+          WHERE src.entity_id = e.id AND e.country IS DISTINCT FROM src.country",
+    )
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok((users, entities))
+}
+
+/// The countries that actually have members, with counts, biggest first (for the select).
+pub async fn country_options(pool: &PgPool) -> Result<Vec<(String, i64)>, AppError> {
+    sqlx::query_as::<_, (String, i64)>(
+        "SELECT country, count(*)::bigint AS n
+           FROM users
+          WHERE country IS NOT NULL AND hidden = false
+          GROUP BY 1 ORDER BY n DESC, 1 LIMIT 60",
+    )
+    .fetch_all(pool)
     .await
     .map_err(AppError::from)
 }
