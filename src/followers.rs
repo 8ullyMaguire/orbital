@@ -74,9 +74,10 @@ pub async fn bluesky(http: &reqwest::Client, handle: &str) -> Option<i64> {
     v.get("followersCount")?.as_i64().filter(|n| *n >= 0)
 }
 
-/// YouTube's public web client: the About tab of a channel (browseId + about params). Returns the
-/// subscriber count parsed from `subscriberCountText.simpleText`; `None` when the call is blocked,
-/// the channel is gone, or the count is not printed (a hidden subscriber count).
+/// YouTube's public web client: the About tab of a channel (browseId + about params). The count
+/// comes from `subscriberCountText` when this client shape carries it, and from the About panel's
+/// `metadataParts` string ("13.7K subscribers") when it does not — both appear in the wild.
+/// `None` when the call is blocked, the channel is gone, or the count is hidden.
 pub async fn youtube(http: &reqwest::Client, channel_id: &str) -> Option<i64> {
     // The public web-client key and client version the YouTube site uses for its own browse calls.
     const KEY: &str = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
@@ -97,34 +98,40 @@ pub async fn youtube(http: &reqwest::Client, channel_id: &str) -> Option<i64> {
         return None;
     }
     let text = res.text().await.ok()?;
-    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let simple = v
-        .pointer("/header/c4TabbedHeaderRenderer/subscriberCountText/simpleText")
-        .or_else(|| v.pointer("/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/aboutChannelViewModel/subscriberCountText/simpleText"))
-        .and_then(|s| s.as_str());
-    if let Some(s) = simple {
-        return parse_count(s);
+    youtube_count_from_json(&text)
+}
+
+/// Read the subscriber count out of a YouTube browse payload: the explicit field first, then any
+/// string literal that is exactly "<number> ... subscribers" (the About panel's metadata row and
+/// its accessibility label are both such strings).
+pub fn youtube_count_from_json(text: &str) -> Option<i64> {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
+        if let Some(s) = v
+            .pointer("/header/c4TabbedHeaderRenderer/subscriberCountText/simpleText")
+            .or_else(|| v.pointer("/header/pageHeaderViewModel/metadata/metadataRows/0/metadataParts/0/text/content"))
+            .and_then(|s| s.as_str())
+        {
+            if let Some(n) = parse_count(s) {
+                return Some(n);
+            }
+        }
     }
-    // Fall back to the first "N subscribers" string anywhere in the payload: the field name moves
-    // between clients and a missing field is not a reason to lose a number that is on the page.
-    let needle = "\"subscriberCountText\"";
-    let at = text.find(needle)?;
-    let window = &text[at..(at + 400).min(text.len())];
-    let slim;
-    let s = if let Some(p) = window.find("\"label\":\"") {
-        let from = &window[p + 9..];
-        let end = from.find('"')?;
-        slim = from[..end].to_string();
-        slim.as_str()
-    } else if let Some(p) = window.find("\"simpleText\":\"") {
-        let from = &window[p + 14..];
-        let end = from.find('"')?;
-        slim = from[..end].to_string();
-        slim.as_str()
-    } else {
-        return None;
-    };
-    parse_count(s)
+    let needle = " subscribers";
+    let mut from = 0usize;
+    while let Some(rel) = text[from..].find(needle) {
+        let at = from + rel;
+        // A clean "<count> subscribers" literal: the string closes right after the word.
+        if text[at + needle.len()..].starts_with('"') {
+            if let Some(open) = text[..at].rfind('"') {
+                let candidate = &text[open + 1..at];
+                if let Some(n) = parse_count(candidate) {
+                    return Some(n);
+                }
+            }
+        }
+        from = at + 1;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -143,6 +150,22 @@ mod tests {
         assert_eq!(parse_count("no number here"), None);
         assert_eq!(parse_count(""), None);
         assert_eq!(parse_count("0 followers"), Some(0));
+    }
+
+    #[test]
+    fn a_youtube_payload_yields_its_subscriber_count_in_the_shapes_it_arrives() {
+        // The About panel's metadata row (the shape a live browse call returned for a creator).
+        let about = r#"{"contents":{"twoColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"aboutChannelViewModel":{"metadataParts":[{"text":{"content":"13.7K subscribers"},"accessibilityLabel":"13.7 thousand subscribers"},{"text":{"content":"1.4K videos"}}]}}}}]}}}"#;
+        assert_eq!(youtube_count_from_json(about), Some(13_700));
+        // The older explicit field.
+        let field = r#"{"header":{"c4TabbedHeaderRenderer":{"subscriberCountText":{"simpleText":"208K subscribers"}}}}"#;
+        assert_eq!(youtube_count_from_json(field), Some(208_000));
+        // The order with a space and a JSON-ish payload that names a number without the word.
+        let none = r#"{"header":{"c4TabbedHeaderRenderer":{"title":"Just a channel"}}}"#;
+        assert_eq!(youtube_count_from_json(none), None);
+        // A hidden count: the panel has no subscriber row at all.
+        let hidden = r#"{"contents":{"aboutChannelViewModel":{"metadataParts":[{"text":{"content":"42 videos"}}]}}}"#;
+        assert_eq!(youtube_count_from_json(hidden), None);
     }
 
     #[test]

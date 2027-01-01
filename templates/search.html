@@ -25,8 +25,8 @@
   <p class="muted sm">Follower counts are measured on Bluesky and YouTube only — {{ followers_known }} creators have one.</p>
   {% endif %}
 
-  {% if !q.is_empty() %}
-    <p class="muted sm">{{ members.len() }} {% if members.len() == 1 %}person{% else %}people{% endif %} match “{{ q }}”.</p>
+  {% if !q.is_empty() || !cat.is_empty() || min > 0 %}
+    <p class="muted sm">{{ members.len() }} {% if members.len() == 1 %}person{% else %}people{% endif %}{% if !q.is_empty() %} match “{{ q }}”{% else %} in this selection{% endif %}.</p>
     <div class="chips">
       {% if adult %}
       <a class="chip on" href="/search?q={{ q_encoded }}">Adult: on</a>

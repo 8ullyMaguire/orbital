@@ -167,3 +167,38 @@ async fn a_handle_names_one_entity_and_a_rerun_does_not_reassign_it(pool: PgPool
     // The platform CHECK refuses a handle that is not lowercase; the parser is the only writer.
     assert!(orbital::store::put_entity_handle(&pool, second, "tiktok", "SashaGrey").await.is_err());
 }
+
+#[sqlx::test]
+async fn a_category_and_a_follower_floor_alone_list_people(pool: PgPool) {
+    let entity = creator(&pool, "bigstar", &["https://www.youtube.com/channel/UCXaJXxhfNfWnhP2szUiA5nw"]).await;
+    sqlx::query("INSERT INTO categories (slug, label, sort, nsfw) VALUES ('youtube', 'YouTube', 1, false) ON CONFLICT (slug) DO NOTHING")
+        .execute(&pool)
+        .await
+        .expect("category");
+    sqlx::query("UPDATE entities SET category_slug = 'youtube', followers = 5000 WHERE id = $1")
+        .bind(entity)
+        .execute(&pool)
+        .await
+        .expect("followers");
+    // A cohort of 20 measured creators in the category, so the rank badge can be printed (D69).
+    for i in 1..=19 {
+        sqlx::query(
+            "INSERT INTO entities (slug, kind, canonical_key, title, category_slug, followers)
+             VALUES ($1, 'person', $2, $1, 'youtube', 100)",
+        )
+        .bind(format!("filler-{i}"))
+        .bind(format!("https://example.test/filler-{i}"))
+        .execute(&pool)
+        .await
+        .expect("filler");
+    }
+    let app = app(pool.clone()).await;
+
+    // No search text at all: the category and the floor are the query (D68/D69).
+    let (status, body, location) = get(&app, "/search?cat=youtube&amp;min=2000&amp;order=followers").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(location, None);
+    assert!(body.contains("/@bigstar"), "the member card is listed: {body:.600}");
+    assert!(body.contains("5000 followers") || body.contains("5000"), "the count is printed");
+    assert!(body.contains("top "), "the rank badge is printed for a cohort big enough");
+}
