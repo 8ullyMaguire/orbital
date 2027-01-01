@@ -1451,9 +1451,11 @@ pub async fn import_costars(
     let mut tx = pool.begin().await?;
     let n = sqlx::query(
         "INSERT INTO entity_edges (a_entity, b_entity, relation, score, computed_at)
-         SELECT LEAST(a, b), GREATEST(a, b), 'related', s, now()
-           FROM unnest($1::uuid[], $2::uuid[], $3::real[]) AS t(a, b, s)
+         SELECT a, b, 'related', max(s), now() FROM (
+             SELECT LEAST(x, y) AS a, GREATEST(x, y) AS b, s
+               FROM unnest($1::uuid[], $2::uuid[], $3::real[]) AS t(x, y, s)) u
           WHERE a <> b
+          GROUP BY a, b
          ON CONFLICT (a_entity, b_entity, relation)
          DO UPDATE SET score = EXCLUDED.score, computed_at = now()",
     )
