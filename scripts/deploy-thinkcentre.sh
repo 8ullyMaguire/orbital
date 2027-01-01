@@ -362,7 +362,7 @@ WorkingDirectory=/personal/documents/code/rust/orbital
 EnvironmentFile=%h/.config/systemd/user/orbital-db.env
 EnvironmentFile=%h/.config/systemd/user/orbital-app.env
 ExecStart=%h/.cargo-target/orbital/release/orbital fetch-titles --limit 200
-ExecStartPost=%h/.cargo-target/orbital/release/orbital og --out /personal/documents/code/rust/orbital/static/og
+ExecStartPost=%h/.cargo-target/orbital/release/orbital og --out /personal/documents/code/rust/orbital/static/og --limit 500
 Nice=15
 NoNewPrivileges=true
 PrivateTmp=true
@@ -563,7 +563,7 @@ say "6b/7 estate list, social cards, and the rasteriser they need"
 # describes. The card renderer needs a rasteriser; without one it writes SVG and says so.
 ssh "$HOST" 'cd /personal/documents/code/rust/orbital && mkdir -p static/og &&   { grep -rhoE "server_name[[:space:]]+[^;]+" /etc/nginx/sites-available /etc/nginx/sites-enabled 2>/dev/null     | sed -E "s/server_name[[:space:]]+//" | tr " " "\n" | grep -E "^[a-z0-9.-]+\.[a-z]{2,}$" | grep -vE "^(example|localhost|www)\." | sort -u     | awk -F. "{print \$0\" | \"\$1}" ; } > static/estate.txt && wc -l < static/estate.txt'
 ssh "$HOST" 'command -v rsvg-convert >/dev/null || sudo apt-get install -y -qq librsvg2-bin' || true
-ssh "$HOST" 'cd /personal/documents/code/rust/orbital && set -a && . ~/.config/systemd/user/orbital-db.env && . ~/.config/systemd/user/orbital-app.env && set +a && ~/.cargo-target/orbital/release/orbital og --out /personal/documents/code/rust/orbital/static/og 2>&1 | tail -1'
+ssh "$HOST" 'cd /personal/documents/code/rust/orbital && set -a && . ~/.config/systemd/user/orbital-db.env && . ~/.config/systemd/user/orbital-app.env && set +a && ~/.cargo-target/orbital/release/orbital og --out /personal/documents/code/rust/orbital/static/og --limit 400 2>&1 | tail -1'
 ssh "$HOST" 'cd /personal/documents/code/rust/orbital && set -a && . ~/.config/systemd/user/orbital-db.env && . ~/.config/systemd/user/orbital-app.env && set +a && ~/.cargo-target/orbital/release/orbital doctor 2>&1 | tail -3'
 
 say "7/7 verify through nginx and the public hostname"

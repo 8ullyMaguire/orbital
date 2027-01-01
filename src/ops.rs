@@ -558,7 +558,12 @@ pub async fn retag(pool: &PgPool, dry_run: bool) -> Result<usize> {
 ///
 /// Bluesky and the rest will not take an SVG, so the PNG matters; if `rsvg-convert` is missing the
 /// SVG is still written and the command says what to install rather than pretending.
-pub async fn og(pool: &PgPool, out: &Path, only: Option<&str>) -> Result<usize> {
+pub async fn og(
+    pool: &PgPool,
+    out: &Path,
+    only: Option<&str>,
+    limit: i64,
+) -> Result<usize> {
     std::fs::create_dir_all(out).ok();
     let rows: Vec<(String, String, i64)> = match only {
         Some(h) => {
@@ -587,10 +592,23 @@ pub async fn og(pool: &PgPool, out: &Path, only: Option<&str>) -> Result<usize> 
     let base = crate::config::Config::from_env()?.public_base;
     let mut written = 0usize;
     let mut rasterised = 0usize;
+    // D70: a `limit` bounds a run to the cards that do not exist yet (a bulk import of 45,000
+    // members turned the deploy's pre-generation into an hour of rsvg-convert). 0 keeps the old
+    // meaning: every card, stale ones redrawn. `/og/{file}` renders any card still missing.
+    let mut budget = if limit > 0 { limit } else { i64::MAX };
     for (handle, name, links) in rows {
-        let svg = crate::og::card(&name, &handle, links, &base);
         let svg_path = out.join(format!("{handle}.svg"));
         let png_path = out.join(format!("{handle}.png"));
+        if limit > 0 {
+            if svg_path.exists() && png_path.exists() {
+                continue;
+            }
+            if budget <= 0 {
+                break;
+            }
+            budget -= 1;
+        }
+        let svg = crate::og::card(&name, &handle, links, &base);
         // This runs on every deploy, on the daily metadata timer and in the unit's `ExecStartPost`,
         // and each card is an `rsvg-convert` process. Once the roster is four digits that is nineteen
         // minutes per restart, nearly all of it re-drawing pictures that did not change — so a card is

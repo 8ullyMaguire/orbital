@@ -138,6 +138,9 @@ enum Cmd {
         /// Only this handle.
         #[arg(long)]
         handle: Option<String>,
+        /// Draw at most this many cards that do not exist yet (D70); 0 = every card.
+        #[arg(long, default_value_t = 0)]
+        limit: i64,
     },
     /// Bluesky bot and housekeeping.
     Bot {
@@ -336,9 +339,9 @@ async fn main() -> anyhow::Result<()> {
                 .build()?;
             orbital::ops::fetch_titles(&pool, &http, limit).await?;
         }
-        Cmd::Og { out, handle } => {
+        Cmd::Og { out, handle, limit } => {
             let pool = db::connect(&cfg).await?;
-            orbital::ops::og(&pool, &out, handle.as_deref()).await?;
+            orbital::ops::og(&pool, &out, handle.as_deref(), limit).await?;
         }
         Cmd::Serve => serve(cfg).await?,
     }

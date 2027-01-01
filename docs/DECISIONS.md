@@ -2327,3 +2327,21 @@ one that does not flatter anyone; the reader opts in). Treating an unknown handl
 **Costs.** The badge is recomputed per page (one category query); it says "top N%", never "rank N" —
 with ties the exact position is not a single number. `@handle` resolution reaches entities only via
 `entity_handles`, so a member with no indexed handle is found by text as before.
+
+## D70 — The og pass is bounded (2027-01-01)
+
+**Problem.** After the Wikidata import `orbital og` walks all 62,317 members and draws each missing
+card with an `rsvg-convert` process. The deploy's step 6b ran it unbounded and spent more than
+twenty minutes in it (51,000 cards in the first eleven) — and so does the metadata unit's
+`ExecStartPost` on every service restart.
+
+**Decision.** `og` takes `--limit N`: with a positive limit it draws at most N cards that do not
+exist on disk yet and skips the rest untouched; `--limit 0` (default) keeps the old meaning (every
+card, stale ones redrawn). The deploy passes `--limit 400` and the metadata unit's
+`ExecStartPost` passes `--limit 500`; the daily timer thus fills the backlog over a few weeks, and
+`/og/{file}` (routes/estate.rs) already renders any card that is still missing on demand.
+
+**Rejected.** Dropping the pre-generation entirely (PNG is what social networks take, and an
+on-demand call cannot rasterise synchronously). Generating only for the top-N by clicks (a card is
+worth having for every profile that gets shared). Raising a thread pool over `rsvg-convert` (more
+CPU on the host for files nobody requested yet).

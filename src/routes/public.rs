@@ -1382,6 +1382,8 @@ mod tests {
             last_active_at: chrono::Utc::now(),
             role: "primary".into(),
             followers: None,
+            followers_category: None,
+            followers_pct: None,
             visitors: 0,
             visitors_7d: 0,
             visitors_prev: 0,
